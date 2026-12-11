@@ -1,0 +1,25 @@
+# Datos y manipulación
+pandas
+openpyxl
+polars
+
+# ml, afegir si fa falta
+scikit-learn
+lightgbm
+joblib
+
+# Visualización y web
+matplotlib
+plotly
+
+# Calidad de código (opcional para simular tipado estático)
+mypy
+
+
+#base de datos
+supabase
+
+
+#si toca
+streamlit
+streamlit-cookies-controller
