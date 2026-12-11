@@ -23,3 +23,7 @@ supabase
 #si toca
 streamlit
 streamlit-cookies-controller
+
+
+#flet
+# propuesta para hacer web
