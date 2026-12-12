@@ -25,6 +25,5 @@ python-dotenv
 streamlit
 streamlit-cookies-controller
 
-
+pathlib
 flet
-# propuesta para hacer web

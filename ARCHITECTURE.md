@@ -147,3 +147,92 @@ Para garantizar la estabilidad del sistema durante el desarrollo iterativo, cual
 * Políticas `CREATE POLICY` granulares vinculadas a `auth.uid()` y al modelo de roles (`Doctor`, `Paciente`, `Familiar`), garantizando que ningún usuario pueda acceder o mutar registros fuera de su ámbito autorizado.
 
 
+
+---
+---
+
+## 7. Arquitectura de Predicción Clínica y Modelos ML (`prediction_models/` y Vista Demo)
+
+Para anticipar episodios de fatiga intensa o pseudobrotes en una ventana de 7 días (`brote_proximos_7d`) sin comprometer el desacoplamiento de la aplicación web, el sistema integra un pipeline analítico dividido en entrenamiento offline, un servicio de inferencia puro y una vista interactiva de validación clínica en el módulo médico.
+
+### 7.1 Topología Actualizada del Módulo Predictivo e Interfaz Demo
+
+```text
+.
+├── app/
+│   ├── predict_service.py                # Servicio puro de inferencia en tiempo real (desacoplado de Flet/Supabase)
+│   └── doctor_page/
+│       ├── general_manager.py            # Contenedor de navegación persistente (7 vistas, incluye Predict Demo)
+│       ├── dashboard.py                  # Vista principal de gestión y monitorización de pacientes
+│       └── predict_page_demo.py          # Vista interactiva de laboratorio (PredictDemoDoctor)
+├── datasets_void/
+│   └── dataset_sintetico_brotes_em.csv   # Cohorte longitudinal calibrada (120 pacientes x 90 días)
+├── models_artifacts/
+│   └── modelo_fatiga_em.pkl              # Artefacto serializado (RandomForest + umbral + metadatos)
+└── prediction_models/
+    └── ment_phys_fatigue.py              # Pipeline offline: Feature Engineering, validación y serialización
+```
+
+### 7.2 Pipeline de Ingeniería de Características y Validación (`ment_phys_fatigue.py`)
+
+- **Prevención de Data Leakage:** Particionado estricto agrupado por identidad (`GroupShuffleSplit` sobre `paciente_id`) y exclusión explícita de variables futuras o identificadores temporales (`dia`, `brote_proximos_14d`, `dias_hasta_brote`).
+- **Contextualización Temporal e Individual:** Generación dinámica por paciente de medias móviles acumuladas de 3 días (`rolling(3, min_periods=1)`) y desviaciones respecto a la línea base propia (`diff_personal`) sobre estrés, índice de sueño, pasos diarios y temperatura ambiente, además de la agregación de carga sintomática diaria (`total_sintomas_hoy`).
+- **Modelo y Calibración:** Clasificador `RandomForestClassifier` con balanceo de clases (`class_weight="balanced"`) y punto de corte calibrado sobre la curva Precision-Recall (`umbral_optimo = 0.690`), obteniendo en evaluación *out-of-sample* por paciente: **ROC-AUC = 0.971**, **PR-AUC = 0.699** y **F1-Score = 0.67** (`Recall = 0.76`, `Precision = 0.59`).
+- **Paridad de Entorno:** El artefacto `.pkl` debe generarse siempre dentro del entorno virtual activo (`.venv`, `scikit-learn 1.10.0`) para evitar incompatibilidades de serialización en tiempo de carga.
+
+### 7.3 Contrato del Artefacto Serializado (`models_artifacts/modelo_fatiga_em.pkl`)
+
+Serializado mediante `joblib.dump()`, encapsula un diccionario autocontenido que garantiza la paridad de esquema entre entrenamiento e inferencia:
+
+| **Clave** | **Tipo** | **Descripción** |
+|---|---|---|
+| **`modelo`** | `RandomForestClassifier` | Estimador entrenado listo para `.predict_proba()`. |
+| **`umbral_optimo`** | `float` | Umbral de decisión calibrado (`0.690`) para clasificación binaria de alerta. |
+| **`columnas_features`** | `list[str]` | Lista ordenada de columnas esperadas tras One-Hot Encoding y ventanas móviles. |
+| **`nombres_legibles`** | `dict[str, str]` | Diccionario de traducción de variables técnicas a explicaciones clínicas en lenguaje natural. |
+
+### 7.4 Contrato de Inferencia y Seguridad Clínica (`predict_service.py`)
+
+En cumplimiento estricto de la **Regla 5.4**, `predict_service.py` opera como una librería pura (sin importar `flet` ni `supabase`), cargando el artefacto en memoria al arrancar mediante ruta relativa robusta (`Path(__file__).resolve().parent.parent / "models_artifacts" / "modelo_fatiga_em.pkl"`).
+
+- **Firma:** `predecir_desde_registros(registros: list[dict] | dict) -> dict`
+
+- **Contrato de Entrada (`registros`):**
+  - Acepta tanto un `dict` puntual como una lista cronológica `list[dict]` (recomendado $\geq 3$ días para estabilizar las ventanas móviles `rolling(3)` y la línea base `diff_personal`).
+  - Soporta diccionarios planos o filas nativas de `LogPatient` donde las métricas vienen anidadas bajo `"data"` (`jsonb`), aplicando normalización defensiva (`.get(...)`) con valores fisiológicos basales neutros ante claves ausentes.
+
+- **Contrato de Salida (`dict` JSON-serializable):**
+
+```json
+{
+  "paciente_id": "PAC_005",
+  "dia": 3,
+  "probabilidad_riesgo": 0.912,
+  "nivel_riesgo": "ALTO",
+  "alerta_fatiga_pseudobrot": true,
+  "motivos_principales": [
+    "Calidad de sueño baja anoche",
+    "Nivel de estrés elevado hoy"
+  ],
+  "aviso_clinico_brote_real": false,
+  "recomendacion": "Riesgo elevado de fatiga/pseudobrot en los próximos días. Prioriza descanso, hidratación y ambientes frescos."
+}
+```
+
+- **Taxonomía de Riesgo y Salvaguarda Clínica (`sintomas_persisten_24h`):**
+  - `nivel_riesgo` clasifica en `"BAJO"` (`< 0.40`), `"MODERADO"` (`0.40 – 0.689`) y `"ALTO"` (`>= 0.690`).
+  - Si el registro indica persistencia de síntomas neurológicos superior a 24 horas (`sintomas_persisten_24h == 1`), el servicio activa `aviso_clinico_brote_real = true` y sustituye la recomendación de autocuidado por una alerta prioritaria de contacto médico para descartar un brote inflamatorio real frente a un pseudobrote transitorio.
+
+### 7.5 Integración UI de Validación: `PredictDemoDoctor` (`doctor_page/predict_page_demo.py`)
+
+Para facilitar pruebas de desarrollo, QA y demostraciones clínicas en vivo sin alterar datos reales de pacientes en Supabase:
+
+- **Enrutamiento en `GeneralManagerDoctor`:** Se amplía la barra de navegación inferior del rol Doctor de 6 a **7 secciones**, incorporando la pestaña **`Predict Demo`** (`ft.Icons.SCIENCE_ROUNDED`, color `#6366F1`) vinculada a `PredictDemoDoctor(page, db, perfil).build()`.
+
+- **Capacidades de la Vista (`PredictDemoDoctor`):**
+  - Formulario interactivo tipado (Flet `1.0+`, empleando `ft.Button` y `ft.Border.all`) para introducir manualmente variables fisiológicas, ambientales y sintomatología neurológica.
+  - Generador estocástico (`_aleatorizar_datos`) con tres perfiles clínicos ponderados: *estable* (40 %), *fatiga alta por calor/estrés* (45 %) y *brote persistente >24h* (15 %).
+  - Ejecución en tiempo real (`_ejecutar_prediccion`) que contextualiza el registro con 2 días basales previos, invoca `predecir_desde_registros()`, renderiza un badge de severidad + payload JSON en pantalla y emite la traza formateada por salida estándar (`print`).
+
+
+

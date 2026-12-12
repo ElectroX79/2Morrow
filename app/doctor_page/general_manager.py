@@ -1,6 +1,13 @@
+"""
+Propósito: Contenedor de navegación persistente y gestor de vistas para el rol Doctor.
+Dependencias / Tablas: flet, DatabaseManager, doctor_page.dashboard, doctor_page.predict_demo.
+Contrato de Entrada/Salida: GeneralManagerDoctor(page, db, perfil, on_logout, vistas_extra) -> build() -> ft.Container
+"""
+
 import flet as ft
 from data_base import DatabaseManager
 from doctor_page.dashboard import DashboardDoctor
+from doctor_page.predict_page_demo import PredictDemoDoctor
 
 
 class GeneralManagerDoctor:
@@ -18,8 +25,9 @@ class GeneralManagerDoctor:
         self.on_logout = on_logout
         self.indice_activo = 0
 
-        # Instanciamos el Dashboard principal del Doctor
+        # Instanciamos el Dashboard principal y la vista Predict Demo del Doctor
         self.dashboard_doc = DashboardDoctor(page, db, perfil, on_logout=on_logout)
+        self.predict_demo_doc = PredictDemoDoctor(page, db, perfil)
 
         # Diccionario opcional para inyectar las otras vistas cuando las tengas creadas
         # Ej: {"Mañana": MananaDoctor(page, db, perfil), "Registrar": RegistrarDoctor(...)}
@@ -68,6 +76,13 @@ class GeneralManagerDoctor:
                 "icono_out": ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED,
                 "color": "#E11D48",
                 "vista": vistas_extra.get("Despeses"),
+            },
+            {
+                "titulo": "Predict Demo",
+                "icono": ft.Icons.SCIENCE_ROUNDED,
+                "icono_out": ft.Icons.SCIENCE_OUTLINED,
+                "color": "#6366F1",
+                "vista": vistas_extra.get("Predict Demo", self.predict_demo_doc),
             },
         ]
 
