@@ -1,7 +1,7 @@
 import flet as ft
 from login_page import LoginPage
-from patient_page.dashboard import DashboardPatient
-from doctor_page.dashboard import DashboardDoctor
+from patient_page.general_manager import GeneralManagerPatient
+from doctor_page.general_manager import GeneralManagerDoctor
 from data_base import DatabaseManager
 
 
@@ -19,11 +19,11 @@ def main(page: ft.Page):
         rol = perfil.get("role")
 
         if rol == "Paciente":
-            dash = DashboardPatient(page, db, perfil, on_logout=mostrar_login)
-            page.add(dash.build())
+            gm_pat = GeneralManagerPatient(page, db, perfil, on_logout=mostrar_login)
+            page.add(gm_pat.build())
         elif rol == "Doctor" :
-            dash = DashboardDoctor(page, db, perfil, on_logout=mostrar_login)
-            page.add(dash.build())
+            gm_doc = GeneralManagerDoctor(page, db, perfil, on_logout=mostrar_login)
+            page.add(gm_doc.build())
         else: #TODO: add later if had time, role = "Familiar"
             page.padding = 24
             page.add(

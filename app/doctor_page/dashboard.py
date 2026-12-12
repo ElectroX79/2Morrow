@@ -11,7 +11,7 @@ class DashboardDoctor:
         self.uuid_doc = perfil.get("UUID", "")
         self.paciente_seleccionado = None
 
-        # Encabezado del Médico
+        # Encabezado del Médico (los datos personales vienen directamente de Users en self.perfil)
         self.txt_nombre_doc = ft.Text(
             f"Dr/a. {perfil.get('name', 'Médico')}",
             size=20,
@@ -57,14 +57,9 @@ class DashboardDoctor:
         self.cargar_pacientes_asignados()
 
     def cargar_pacientes_asignados(self, e=None):
-        """Lee los datos del médico y sus pacientes activos en Doc-Patient."""
+        """Lee los pacientes activos del médico en Doc-Patient y obtiene sus datos en Users."""
         try:
-            # 1. Validar ficha en tabla "Doctor"
-            res_doc = self.db._client.table("Doctor").select("nom").eq("UUID", self.uuid_doc).execute()
-            if res_doc.data:
-                self.txt_nombre_doc.value = f"Dr/a. {res_doc.data[0]['nom']}"
-
-            # 2. Buscar relaciones activas (endtime IS NULL) en "Doc-Patient"
+            # 1. Buscar relaciones activas (endtime IS NULL) en "Doc-Patient"
             res_rel = (
                 self.db._client.table("Doc-Patient")
                 .select("UUID_Patient, starttime")
@@ -81,8 +76,9 @@ class DashboardDoctor:
                 )
             else:
                 uuids_pacientes = [r["UUID_Patient"] for r in res_rel.data]
+                # 2. Consultar name y email en la tabla central "Users"
                 res_pats = (
-                    self.db._client.table("Patient")
+                    self.db._client.table("Users")
                     .select("*")
                     .in_("UUID", uuids_pacientes)
                     .execute()
@@ -99,15 +95,20 @@ class DashboardDoctor:
             self.page.update()
 
     def asignar_paciente_por_email(self, e):
-        """Busca un paciente por email y crea el registro en Doc-Patient."""
+        """Busca un paciente por email en Users y crea el registro en Doc-Patient."""
         email = self.input_email_paciente.value.strip()
         if not email:
             return
 
         try:
-            # Nota: Si tienes RLS estricto en "Patient", asegúrate de tener una política
-            # que permita a los médicos buscar pacientes por email para vincularlos.
-            res_pat = self.db._client.table("Patient").select("*").eq("email", email).execute()
+            # Buscar en "Users" filtrando por email y role = 'Paciente'
+            res_pat = (
+                self.db._client.table("Users")
+                .select("*")
+                .eq("email", email)
+                .eq("role", "Paciente")
+                .execute()
+            )
 
             if not res_pat.data:
                 self._mostrar_feedback("No existe ningún paciente con ese email.", error=True)
@@ -130,7 +131,7 @@ class DashboardDoctor:
             self._mostrar_feedback(f"Error: {ex}", error=True)
 
     def seleccionar_paciente(self, paciente: dict):
-        """Carga los registros de LogPatient del paciente seleccionado."""
+        """Carga los registros de LogPatient (columna jsonb 'data') del paciente seleccionado."""
         self.paciente_seleccionado = paciente
         uuid_pat = paciente["UUID"]
 
@@ -149,17 +150,18 @@ class DashboardDoctor:
 
             self.lista_logs_paciente.controls.clear()
             if res_logs.data:
-                ultimo = res_logs.data[0]
-                self.txt_fc.value = str(ultimo.get("fc", "76"))
-                self.txt_spo2.value = str(ultimo.get("spo2", "98"))
-                self.txt_temp.value = str(ultimo.get("temp", "36.6"))
+                # Extraer métricas del diccionario jsonb "data" del registro más reciente
+                ultimo_data = res_logs.data[0].get("data", {})
+                self.txt_fc.value = str(ultimo_data.get("fc", "--"))
+                self.txt_spo2.value = str(ultimo_data.get("spo2", "--"))
+                self.txt_temp.value = str(ultimo_data.get("temp", "--"))
 
                 for fila in res_logs.data:
                     fecha = str(fila.get("datetime", ""))[:19].replace("T", " ")
-                    detalle = {k: v for k, v in fila.items() if k not in ("UUID", "datetime")}
-                    texto_detalle = str(detalle) if detalle else "Lectura de monitoreo recibida"
+                    tipo = fila.get("event_type", "vitals")
+                    datos = fila.get("data", {})
                     self.lista_logs_paciente.controls.append(
-                        ft.Text(f"• [{fecha}] — {texto_detalle}", size=13, color="#334155")
+                        ft.Text(f"• [{fecha}] ({tipo}) — {datos}", size=13, color="#334155")
                     )
             else:
                 self.txt_fc.value = "--"
@@ -306,7 +308,7 @@ class DashboardDoctor:
                             self._crear_mini_tarjeta("Temperatura", self.txt_temp, "°C", "#EA580C"),
                         ],
                     ),
-                    ft.Text("Registros Clínicos (LogPatient)", size=14, weight=ft.FontWeight.BOLD, color="#0F172A"),
+                    ft.Text("Registros Clínicos (LogPatient · JSONB)", size=14, weight=ft.FontWeight.BOLD, color="#0F172A"),
                     ft.Divider(height=1, color="#E2E8F0"),
                     self.lista_logs_paciente,
                 ],

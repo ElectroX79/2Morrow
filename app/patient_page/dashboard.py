@@ -11,7 +11,7 @@ class DashboardPatient:
         self.on_logout = on_logout
         self.uuid = perfil.get("UUID", "")
 
-        # Textos dinámicos que validan datos de la BD
+        # Textos dinámicos (los datos personales vienen directamente de Users en self.perfil)
         self.txt_nombre = ft.Text(
             perfil.get("name", "Paciente"),
             size=20,
@@ -26,26 +26,21 @@ class DashboardPatient:
         self.txt_doctor = ft.Text("Cargando médico...", size=13, color="#0284C7", weight=ft.FontWeight.W_600)
         self.txt_estado_bd = ft.Text("Sincronizado con Supabase", size=12, color="#15803D", weight=ft.FontWeight.W_600)
 
-        # Valores vitales (se cargan del último registro de LogPatient si existe)
+        # Valores vitales (se cargan desde el campo jsonb "data" del último registro de LogPatient)
         self.txt_fc = ft.Text("--", size=32, weight=ft.FontWeight.BOLD, color="#1E293B")
         self.txt_spo2 = ft.Text("--", size=32, weight=ft.FontWeight.BOLD, color="#1E293B")
         self.txt_temp = ft.Text("--", size=32, weight=ft.FontWeight.BOLD, color="#1E293B")
 
         # Lista visual de registros de la tabla LogPatient
-        self.lista_logs = ft.Column(spacing=8)
+        self.lista_logs = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
 
         # Cargar datos reales al instanciar
         self.cargar_datos_bd()
 
     def cargar_datos_bd(self, e=None):
-        """Consulta las tablas Patient, Doc-Patient y LogPatient en Supabase."""
+        """Consulta las tablas Doc-Patient, Users y LogPatient en Supabase."""
         try:
-            # 1. Validar ficha en tabla "Patient"
-            res_pat = self.db._client.table("Patient").select("*").eq("UUID", self.uuid).execute()
-            if res_pat.data:
-                self.txt_nombre.value = res_pat.data[0].get("name", self.txt_nombre.value)
-
-            # 2. Buscar médico asignado activo (endtime IS NULL) en "Doc-Patient"
+            # 1. Buscar médico asignado activo (endtime IS NULL) en "Doc-Patient" y su nombre en "Users"
             res_asign = (
                 self.db._client.table("Doc-Patient")
                 .select("UUID_DOC")
@@ -55,43 +50,46 @@ class DashboardPatient:
             )
             if res_asign.data:
                 doc_uuid = res_asign.data[0]["UUID_DOC"]
-                res_doc = self.db._client.table("Doctor").select("nom").eq("UUID", doc_uuid).execute()
-                nom_doc = res_doc.data[0]["nom"] if res_doc.data else doc_uuid[:8]
+                res_doc = self.db._client.table("Users").select("name").eq("UUID", doc_uuid).execute()
+                nom_doc = res_doc.data[0]["name"] if res_doc.data else doc_uuid[:8]
                 self.txt_doctor.value = f"Médico asignado: Dr/a. {nom_doc}"
             else:
                 self.txt_doctor.value = "Sin médico asignado actualmente"
 
-            # 3. Leer historial en "LogPatient" ordenado del más reciente al más antiguo
+            # 2. Leer historial en "LogPatient" ordenado del más reciente al más antiguo
             res_logs = (
                 self.db._client.table("LogPatient")
                 .select("*")
                 .eq("UUID", self.uuid)
                 .order("datetime", desc=True)
-                .limit(6)
+                .limit(10)
                 .execute()
             )
 
             self.lista_logs.controls.clear()
             if res_logs.data:
-                ultimo = res_logs.data[0]
-                # Toma las columnas si las añadiste a LogPatient, o muestra '--' si aún no existen
-                self.txt_fc.value = str(ultimo.get("fc", "75"))
-                self.txt_spo2.value = str(ultimo.get("spo2", "98"))
-                self.txt_temp.value = str(ultimo.get("temp", "36.6"))
+                # Extraer métricas desde la columna jsonb "data" del registro más reciente
+                ultimo_data = res_logs.data[0].get("data", {})
+                self.txt_fc.value = str(ultimo_data.get("fc", "--"))
+                self.txt_spo2.value = str(ultimo_data.get("spo2", "--"))
+                self.txt_temp.value = str(ultimo_data.get("temp", "--"))
 
                 for fila in res_logs.data:
                     fecha = str(fila.get("datetime", ""))[:19].replace("T", " ")
-                    detalle = {k: v for k, v in fila.items() if k not in ("UUID", "datetime")}
-                    texto_detalle = str(detalle) if detalle else "Registro de control validado"
+                    tipo = fila.get("event_type", "vitals")
+                    datos = fila.get("data", {})
                     self.lista_logs.controls.append(
-                        ft.Text(f"• [{fecha}] — {texto_detalle}", size=13, color="#334155")
+                        ft.Text(f"• [{fecha}] ({tipo}) — {datos}", size=13, color="#334155")
                     )
             else:
+                self.txt_fc.value = "--"
+                self.txt_spo2.value = "--"
+                self.txt_temp.value = "--"
                 self.lista_logs.controls.append(
                     ft.Text("No hay registros en LogPatient todavía.", size=13, color="#94A3B8")
                 )
 
-            self.txt_estado_bd.value = "Conectado · Datos validados"
+            self.txt_estado_bd.value = "Conectado · RLS Activo"
         except Exception as ex:
             self.txt_estado_bd.value = f"Error leyendo BD: {ex}"
 
@@ -99,17 +97,19 @@ class DashboardPatient:
             self.page.update()
 
     def insertar_registro_demo(self, e):
-        """Inserta una fila en LogPatient para demostrar escritura en tiempo real."""
-        # Nota: Si aún no has añadido columnas extra (fc, spo2, temp) a LogPatient,
-        # solo enviamos {"UUID": self.uuid} para que Supabase use datetime=now() por defecto.
-        nuevo_log = {"UUID": self.uuid}
+        """Inserta una fila en LogPatient guardando las métricas en la columna jsonb 'data'."""
+        nuevo_log = {
+            "UUID": self.uuid,
+            "event_type": "vitals",
+            "data": {
+                "fc": random.randint(70, 84),
+                "spo2": random.randint(97, 99),
+                "temp": round(random.uniform(36.5, 36.9), 1),
+            },
+        }
 
         res = self.db.insert_rows_database("LogPatient", nuevo_log)
         if res:
-            # Simulamos valores en pantalla tras confirmar el INSERT en BD
-            self.txt_fc.value = str(random.randint(70, 84))
-            self.txt_spo2.value = str(random.randint(97, 99))
-            self.txt_temp.value = f"{random.uniform(36.5, 36.9):.1f}"
             self.cargar_datos_bd()
 
     def _crear_tarjeta(self, titulo: str, control_valor: ft.Text, unidad: str, icono, color: str):
@@ -192,7 +192,7 @@ class DashboardPatient:
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
-                            ft.Text("Historial en BD (Tabla LogPatient)", size=16, weight=ft.FontWeight.BOLD, color="#0F172A"),
+                            ft.Text("Historial en BD (LogPatient · JSONB)", size=16, weight=ft.FontWeight.BOLD, color="#0F172A"),
                             ft.Row(
                                 spacing=10,
                                 controls=[

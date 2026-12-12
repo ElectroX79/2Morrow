@@ -137,8 +137,8 @@ class LoginPage:
         self.page.update()
 
     def _registrar_en_tablas(self, user_id: str, nombre: str, email: str, rol: Role) -> bool:
-        """Inserta el usuario en Users y en la tabla específica según su rol."""
-        # 1. Insertar primero en la tabla central "Users" (obligatorio por FK)
+        """Inserta el usuario en Users y su UUID en la tabla específica según su rol."""
+        # 1. Insertar primero en la tabla central "Users" (única fuente de name, email y role)
         res_user = self.db.insert_rows_database(
             "Users",
             {
@@ -151,30 +151,16 @@ class LoginPage:
         if not res_user:
             return False
 
-        # 2. Insertar en la tabla hija correspondiente
+        # 2. Insertar únicamente el UUID en la tabla hija correspondiente
         if rol == Role.Doctor:
-            res_rol = self.db.insert_rows_database(
-                "Doctor",
-                {
-                    "UUID": user_id,
-                    "nom": nombre,   # En tu SQL esta columna se llama "nom"
-                    "email": email,
-                },
-            )
+            res_rol = self.db.insert_rows_database("Doctor", {"UUID": user_id})
             return bool(res_rol)
 
         elif rol == Role.Paciente:
-            res_rol = self.db.insert_rows_database(
-                "Patient",
-                {
-                    "UUID": user_id,
-                    "name": nombre,  # En tu SQL esta columna se llama "name"
-                    "email": email,
-                },
-            )
+            res_rol = self.db.insert_rows_database("Patient", {"UUID": user_id})
             return bool(res_rol)
 
-        # Si es Familiar, por ahora queda registrado en "Users" con role="Familiar"
+        # Si es Familiar, queda registrado en "Users" con role="Familiar"
         return True
 
     def procesar_formulario(self, e):
