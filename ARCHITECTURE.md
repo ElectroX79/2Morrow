@@ -1,17 +1,16 @@
+
 # Especificación Técnica y Arquitectura del Sistema (`2Morrow`)
 
 ## 1. Topología e Infraestructura (Intra y Extra Repositorio)
 
 El sistema opera bajo una arquitectura desacoplada cliente-servidor orientada a eventos clínicos, dividida en tres capas externas y una capa de aplicación contenida en este repositorio:
 
-* **Capa de Presentación y Servidor Web (Render):** Aplicación web reactiva construida en **Python 3.14 / Flet** (`ft.AppView.WEB_BROWSER`). Se ejecuta como un proceso persistente sobre WebSockets escuchando en `0.0.0.0:$PORT`. El despliegue es continuo (CI/CD) desde la rama `main` de GitHub.
-* **Capa de Persistencia, Auth y Seguridad (Supabase):**
-* **Authentication:** Gestión de identidades mediante JWT (`auth.users`).
-* **PostgreSQL + PostgREST:** Almacenamiento relacional y documental (`jsonb`) expuesto vía API REST.
-* **Row-Level Security (RLS):** La seguridad reside en el motor de base de datos, no en el frontend. Toda consulta desde Python hereda el contexto de sesión (`auth.uid()`) del cliente autenticado.
-
-
-* **Configuración y Secretos:** Inyección estricta mediante variables de entorno (`SUPABASE_URL`, `SUPABASE_KEY`, `PORT`). Prohibido hardcodear credenciales o incluir archivos `.env` en el control de versiones.
+- **Capa de Presentación y Servidor Web (Render):** Aplicación web reactiva construida en **Python 3.14 / Flet** (`ft.AppView.WEB_BROWSER`). Se ejecuta como un proceso persistente sobre WebSockets escuchando en `0.0.0.0:$PORT`. El despliegue es continuo (CI/CD) desde la rama `main` de GitHub.
+- **Capa de Persistencia, Auth y Seguridad (Supabase):**
+  - **Authentication:** Gestión de identidades mediante JWT (`auth.users`).
+  - **PostgreSQL + PostgREST:** Almacenamiento relacional y documental (`jsonb`) expuesto vía API REST.
+  - **Row-Level Security (RLS):** La seguridad reside en el motor de base de datos, no en el frontend. Toda consulta desde Python hereda el contexto de sesión (`auth.uid()`) del cliente autenticado.
+- **Configuración y Secretos:** Inyección estricta mediante variables de entorno (`SUPABASE_URL`, `SUPABASE_KEY`, `PORT`). Prohibido hardcodear credenciales o incluir archivos `.env` en el control de versiones.
 
 ---
 
@@ -33,6 +32,8 @@ El sistema opera bajo una arquitectura desacoplada cliente-servidor orientada a 
 │   └── create_table.sql          # DDL idempotente, permisos GRANT y políticas RLS
 ├── prediction_models/            # Módulo reservado para modelos analíticos / ML desacoplados
 ├── resources/                    # Documentación auxiliar y referencias externas
+├── ARCHITECTURE.md               # Documento maestro de arquitectura (INMUTABLE)
+├── CHANGES_ARCHITECTURE.md       # Log técnico de cambios y desviaciones arquitectónicas
 ├── requirements.txt              # Dependencias fijadas para producción
 └── README.md
 
@@ -116,3 +117,33 @@ Cualquier contribución o generación de código sobre este repositorio debe cum
 
 4. **Aislamiento de Modelos Predictivos (`prediction_models/`):**
 * Los algoritmos de análisis o predicción deben ser funciones o clases puras que reciban estructuras de datos estándar de Python (`list[dict]` extraídas de `LogPatient`) y devuelvan resultados serializables, sin importar `flet` ni `supabase` directamente.
+
+
+
+---
+
+## 6. Gobernanza, Evolución del Esquema y Control de Cambios (Obligatorio)
+
+Para garantizar la estabilidad del sistema durante el desarrollo iterativo, cualquier agente de desarrollo o colaborador deberá regirse por las siguientes reglas estrictas de gobernanza:
+
+1. **Inmutabilidad de `ARCHITECTURE.md`:**
+* Este archivo (`ARCHITECTURE.md`) constituye la **especificación maestra** del sistema y **NUNCA debe ser modificado, sobrescrito ni eliminado** directamente.
+* Si una nueva funcionalidad, módulo o integración requiere alterar o ampliar la arquitectura, los contratos de interfaz o las reglas aquí descritas, se deberá crear (o actualizar si ya existe) el archivo **`CHANGES_ARCHITECTURE.md`** en la raíz del repositorio y registrar allí la modificación.
+
+
+2. **Formato del Log en `CHANGES_ARCHITECTURE.md`:**
+* Cada entrada añadida a `CHANGES_ARCHITECTURE.md` debe documentarse de forma cronológica como un registro técnico estructurado que incluya:
+* **Fecha y Módulo afectado.**
+* **Justificación técnica:** Por qué la especificación original en `ARCHITECTURE.md` requiere extensión o cambio.
+* **Detalle del cambio:** Nuevos contratos, firmas de métodos, rutas o flujos introducidos y su impacto en el resto del sistema.
+
+
+3. **Evolución Controlada del Esquema de Base de Datos (`database_scripts/create_table.sql`):**
+* Se permite modificar el esquema relacional (añadir nuevas tablas, columnas o relaciones) únicamente cuando una funcionalidad no pueda resolverse mediante el campo flexible `LogPatient.data` (`jsonb`).
+* **Sincronización obligatoria de DDL:** Todo cambio aplicado en Supabase debe reflejarse de forma idempotente en `database_scripts/create_table.sql` (y documentarse en `CHANGES_ARCHITECTURE.md`).
+* **Integridad de Seguridad (RLS):** Queda estrictamente prohibido desactivar `ROW LEVEL SECURITY` o dejar tablas sin políticas explícitas. Toda nueva tabla o columna añadida debe incluir:
+* Sus correspondientes permisos `GRANT` para `authenticated`.
+* `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`.
+* Políticas `CREATE POLICY` granulares vinculadas a `auth.uid()` y al modelo de roles (`Doctor`, `Paciente`, `Familiar`), garantizando que ningún usuario pueda acceder o mutar registros fuera de su ámbito autorizado.
+
+
