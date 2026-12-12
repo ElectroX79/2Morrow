@@ -18,6 +18,7 @@ mypy
 
 #base de datos
 supabase
+python-dotenv
 
 
 #si toca
@@ -25,5 +26,5 @@ streamlit
 streamlit-cookies-controller
 
 
-#flet
+flet
 # propuesta para hacer web
