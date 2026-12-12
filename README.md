@@ -2,8 +2,8 @@
 
 Kairos
 
-
-
+> **!!! Reglas de Desarrollo y Arquitectura (Obligatorio):**  
+> Si eres un desarrollador (humano o IA), antes de crear, modificar o refactorizar código o esquemas de base de datos, **debes leer y cumplir estrictamente los contratos y estándares definidos en [`ARCHITECTURE.md`](./ARCHITECTURE.md)** (y consultar [`CHANGES_ARCHITECTURE.md`](./CHANGES_ARCHITECTURE.md) si existe).
 ## Getting started
 Clonar el repositorio y colocarte:
 ```bash
