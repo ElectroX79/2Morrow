@@ -223,3 +223,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 .idea
+
+# Kairos: PDF generados por el informe de visita
+app/assets/informes/*.pdf
