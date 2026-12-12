@@ -4,7 +4,7 @@ openpyxl
 polars
 
 # ml, afegir si fa falta
-scikit-learn
+scikit-learn==1.9.1   # los .pkl de models_artifacts/ se entrenaron con esta versión
 lightgbm
 joblib
 
