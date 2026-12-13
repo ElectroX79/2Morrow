@@ -61,3 +61,59 @@ Todas con `GRANT ... TO authenticated`, `ENABLE ROW LEVEL SECURITY` y políticas
 
 ### 8. Dependencias
 `requirements.txt`: `scikit-learn==1.9.1` fijado (los `.pkl` del equipo se guardaron con esa versión), `matplotlib`, `pandas`, `joblib`.
+
+---
+
+## 2026-12-13 · Revisión de `ARCHITECTURE.md` alineada con el MVP Kairos
+
+**Módulo:** `ARCHITECTURE.md` (documento maestro) y este log.
+
+**Justificación técnica:** el documento maestro describía el esqueleto inicial (`dashboard.py`, "6 vistas" por rol, payload de ejemplo `fc/spo2/temp` y un único modelo de brotes), mientras que el código desplegado ya contiene el MVP completo: tres roles, ocho tablas, nueve `event_type`, capa de servicios, modo demo y dos modelos ML. Mantener la especificación desactualizada contradecía la propia regla §6 (el documento debe reflejar el sistema). El propietario del repositorio autorizó la actualización.
+
+**Detalle del cambio:**
+- **§1 Topología:** se añade la capa analítica offline, la distinción entre modo real y modo demo, y el uso restringido de `SUPABASE_SERVICE_KEY` solo en importaciones offline.
+- **§2 Estructura:** se sustituye el árbol de ejemplo por el árbol real (`patient_page/`, `familiar_page/`, `doctor_page/`, `database_scripts/`, `datasets_void/`, `models_artifacts/`, `prediction_models/`).
+- **§3 Modelo de datos:** se incorporan `Family-Patient`, `Ficha` y `Mensaje` con sus claves y políticas RLS; se sustituye el payload `fc/spo2/temp` por el contrato real de `LogPatient.data` (tabla de `event_type`).
+- **§4 Contratos:** se actualizan las firmas de los tres `GeneralManager*`, `ShellKairos`, `DatabaseManager` y la capa `kairos_data`; se añade `kairos_service`/`predict_service` como servicios puros.
+- **§6 Gobernanza:** la regla de inmutabilidad absoluta se sustituye por un **modelo de revisiones versionadas**: todo cambio en `ARCHITECTURE.md` debe registrarse aquí y en el historial del §10. Se mantienen las exigencias de DDL idempotente, `GRANT`, RLS y políticas por rol.
+- **§7-§9 (nuevas):** se documentan los roles y pantallas, los flujos de datos (registro → aviso/previsión → familia; informe de visita) y la arquitectura de los dos modelos (`modelo_cansancio_manana.pkl` con `HistGradientBoostingRegressor` y `modelo_fatiga_em.pkl` con `RandomForestClassifier`). Se fija `scikit-learn==1.9.1` como versión de paridad.
+- **§10:** se añade el historial de revisiones del documento.
+
+**Impacto:** no hay cambios de código ni de base de datos; solo documentación. El comportamiento del sistema no se altera.
+
+---
+
+## 2026-12-13 · Inversión del vínculo paciente–unidad (el paciente añade al médico)
+
+**Módulo:** `app/kairos_data.py`, `app/patient_page/perfil.py`, `app/doctor_page/semaforo.py`, `app/demo_backend.py`, `README.md` y `ARCHITECTURE.md`.
+
+**Justificación técnica:** el alta de pacientes la hacía la unidad desde el Semáforo (`vincular_paciente`), de modo que el médico buscaba al paciente por correo y tenía la iniciativa del vínculo. El producto debe ser el paciente quien decida a qué unidad comparte sus datos.
+
+**Detalle del cambio:**
+- `kairos_data.vincular_medico(db, uuid_pat, email)` sustituye a `vincular_paciente`: busca `Users` con rol `Doctor` e inserta `Doc-Patient` con el paciente autenticado.
+- `patient_page/perfil.py`: nueva tarjeta «Mi unidad de EM» con campo de correo y botón «Añadir a mi unidad».
+- `doctor_page/semaforo.py`: se elimina el alta por correo; se muestra el correo del profesional para que los pacientes lo añadan. Se mantiene la baja (`endtime`).
+- `demo_backend.py`: se añade un segundo profesional (`marc.soler@demo.kairos`) sin pacientes para probar el alta desde el perfil.
+- **Sin cambios de tablas ni de columnas.** Los vínculos existentes siguen siendo válidos y el modo demo funciona igual.
+
+**Pendiente en Supabase (no aplicado):** para que funcione contra la base real hay que añadir dos políticas RLS (no son cambios de tabla):
+- `Doc-Patient`: permitir `INSERT` cuando `auth.uid() = UUID_Patient` (y retirar la que exige `UUID_DOC`).
+- `Users`: permitir al paciente leer perfiles con `role = 'Doctor'` para poder buscarlos por correo antes de vincularse.
+Sin estas políticas, el modo demo funciona pero el modo real no encontrará al profesional ni podrá insertar el vínculo.
+
+---
+
+## 2026-12-13 · Gastos: libro e historial de facturas para el paciente
+
+**Módulo:** `app/patient_page/gastos.py`, `app/demo_backend.py`, `prediction_models/EVENTS.md` y `ARCHITECTURE.md`.
+
+**Justificación técnica:** la pestaña Gastos solo mostraba el total de los últimos 30 días y los últimos 5 movimientos, sin historial completo ni filtros. El paciente quedaba "ciego" sobre sus facturas y no podía revisar ni rastrear lo que había apuntado. Los datos ya caben en `LogPatient.data` (`jsonb`), así que no hace falta tocar el esquema.
+
+**Detalle del cambio:**
+- Vista reescrita como libro: total del periodo, cifras de este mes / últimos 30 días / total registrado, reparto por categoría y desglose con factura / sin justificante.
+- Filtros por periodo (este mes, últimos 90 días, todo) y por categoría.
+- Historial completo agrupado por mes con subtotal por mes; se muestran como máximo 200 movimientos para no cargar la UI.
+- Formulario ampliado: `concepto` (opcional), `fecha` editable (permite registrar facturas de días anteriores) y `factura` (bool). Se guardan dentro de `LogPatient.data` sin DDL.
+- Datos de demo enriquecidos con concepto y factura.
+
+**Impacto:** sin cambios de tablas ni de RLS. `kpis.visit_kpis` sigue leyendo `fecha`, `categoria` e `importe_eur` e ignora las claves nuevas; los informes del médico no se alteran.

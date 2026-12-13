@@ -14,7 +14,7 @@ Contrato de Entrada/Salida (ante error de red/RLS devuelven [], None o False y l
     guardar_evento(db, uuid, tipo, data, cuando=None) -> bool
     leer_registros(db, uuid) -> list[dict]                    un registro por día (el último si hay varios)
     perfil_paciente(db, uuid) -> dict | None
-    pacientes_del_medico / vincular_paciente / desvincular_paciente
+    pacientes_del_medico / vincular_medico / desvincular_paciente
     familiares_del_paciente / vincular_familiar / actualizar_familiar / pacientes_del_familiar
     leer_ficha(db, uuid_pat) -> dict;  guardar_ficha(db, uuid_pat, data, uuid_doc) -> bool
     mensajes(db, uuid) -> list[dict];  enviar_mensaje(db, de, para, texto) -> bool;  nombres(db, uuids) -> dict
@@ -115,14 +115,19 @@ def pacientes_del_medico(db: DatabaseManager, uuid_doc: str) -> list[dict]:
         return []
 
 
-def vincular_paciente(db: DatabaseManager, uuid_doc: str, email: str) -> tuple[bool, str]:
-    u = _usuario_por_email(db, email, "Paciente")
+def vincular_medico(db: DatabaseManager, uuid_pat: str, email: str) -> tuple[bool, str]:
+    """El paciente añade a su profesional: busca el correo en Users (rol Doctor) y crea el vínculo.
+
+    En Supabase real requiere dos políticas RLS: INSERT en Doc-Patient para el paciente y SELECT
+    en Users para que pueda encontrar al profesional antes de vincularse (ver CHANGES_ARCHITECTURE.md).
+    """
+    u = _usuario_por_email(db, email, "Doctor")
     if not u:
-        return False, "No hay ningún paciente con ese correo. Pídele que se registre primero en Kairos."
-    if any(p["UUID"] == u["UUID"] for p in pacientes_del_medico(db, uuid_doc)):
-        return False, f"{u['name']} ya está en tu panel."
-    ok = bool(db.insert_rows_database("Doc-Patient", {"UUID_DOC": uuid_doc, "UUID_Patient": u["UUID"]}))
-    return ok, (f"{u['name']} añadido a tu panel." if ok else "No se ha podido añadir. Inténtalo otra vez.")
+        return False, "No hay ningún profesional con ese correo. Comprueba que esté registrado como «Profesional de la unidad de EM»."
+    if any(m["UUID"] == u["UUID"] for m in unidad_del_paciente(db, uuid_pat)):
+        return False, f"{u['name']} ya está en tu unidad."
+    ok = bool(db.insert_rows_database("Doc-Patient", {"UUID_DOC": u["UUID"], "UUID_Patient": uuid_pat}))
+    return ok, (f"{u['name']} ya forma parte de tu unidad." if ok else "No se ha podido añadir. Inténtalo otra vez.")
 
 
 def desvincular_paciente(db: DatabaseManager, uuid_doc: str, uuid_pat: str) -> bool:

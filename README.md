@@ -61,11 +61,11 @@ Done.
    - Con cuenta: registrarse como *Persona con EM*, *Familia o entorno* o *Profesional de la unidad de EM*.
    - Sin cuenta: botones **Probar sin cuenta** (Paciente, Familiar, Unidad de EM). Usa datos en memoria con 8 pacientes del dataset; no toca Supabase.
 5. **Datos de ejemplo en una cuenta real:** como paciente, *Perfil › Cargar 90 días de ejemplo* sube 90 días de `dataset_kairos.csv` a `LogPatient`.
-   Para que la unidad vea a un paciente: *Semáforo › Añadir paciente* con su correo. Para la familia: el paciente, en *Los míos › Mi gente*, añade el correo del familiar.
+   Para que la unidad vea a un paciente: el paciente, en *Perfil › Mi unidad de EM*, añade el correo del profesional; aparecerá solo en el semáforo de la unidad. Para la familia: el paciente, en *Los míos › Mi gente*, añade el correo del familiar.
 6. **Modelo (opcional):** `python prediction_models/train_fatigue.py` vuelve a entrenar `models_artifacts/modelo_cansancio_manana.pkl`.
 
 Qué hace cada rol:
-- **Paciente:** Mañana (previsión en palabras, motivos y plan), Registrar (3 preguntas + síntomas, regla de 24 h, cuestionario mensual), Patrones, Los míos (notas, mensajes, a quién compartes), Gastos.
+- **Paciente:** Mañana (previsión en palabras, motivos y plan), Registrar (3 preguntas + síntomas, regla de 24 h, cuestionario mensual), Patrones, Los míos (notas, mensajes, a quién compartes), Gastos (libro de gastos y facturas con historial, filtros y totales).
 - **Familiar:** previsión de mañana y cómo ayudar, avisos, notas que el paciente comparte y mensajes. Nunca ve síntomas ni gastos.
 - **Unidad de EM:** semáforo de pacientes, ficha clínica editable (tipo de EM, EDSS, comorbilidades, Barthel, HADS-D, episodios), informe de visita con KPIs y gráficas, resumen automático, preguntas sobre los datos y ficha de 1 página en PDF.
 

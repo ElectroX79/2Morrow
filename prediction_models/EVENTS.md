@@ -32,7 +32,7 @@ Cada evento lleva la hora con microsegundos (la PK es UUID + datetime) y un camp
 | `prevision` | App al guardar el día | `riesgo` (bajo/medio/alto), `titulo`, `aviso_24h`, `ayuda` [] (consejos para la familia). Es lo único que ve la familia del registro. |
 | `nota` | Paciente (Los míos) | `texto` (≤ 500), `compartir` (bool), `tema` (lo que Kairos aprende: «estar con los tuyos», «salir a caminar»…) |
 | `cuestionario` | Paciente (mensual) | `mfis5` (0-20), `eq5d_vas` (0-100) |
-| `gasto` | Paciente (Gastos) | `categoria`, `importe_eur` |
+| `gasto` | Paciente (Gastos) | `categoria`, `importe_eur`, `concepto` (opcional), `factura` (bool, opcional) |
 | `impacto` | Paciente (Gastos) | `trabajo_perdido` 0/1, `planes_cancelados` 0/1 |
 | `dependencia` | Paciente (Gastos) | `fase` 0-4 |
 

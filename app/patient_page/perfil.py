@@ -9,7 +9,7 @@ from __future__ import annotations
 import flet as ft
 
 import theme_kairos as K
-from kairos_data import cargar_ejemplo, leer_ficha, leer_registros, perfil_paciente, unidad_del_paciente
+from kairos_data import cargar_ejemplo, leer_ficha, leer_registros, perfil_paciente, unidad_del_paciente, vincular_medico
 
 
 class PerfilPatient:
@@ -17,10 +17,27 @@ class PerfilPatient:
         self.app, self.db = app, app.db
         self.uuid: str = app.perfil.get("UUID", "")
         self.estado = ""
+        self.email_medico = ft.TextField(
+            label="Correo del profesional de tu unidad de EM",
+            hint_text="nombre@hospital.cat",
+            text_size=K.TXT,
+            border_radius=12,
+            bgcolor="white",
+            width=380,
+            keyboard_type=ft.KeyboardType.EMAIL,
+            on_submit=self._anadir_medico,
+        )
 
     def _ejemplo(self) -> None:
         n = cargar_ejemplo(self.db, self.uuid)
         self.estado = f"Cargados {n} días de ejemplo." if n else "Ya tenías esos días o no se ha podido cargar."
+        self.app.mostrar_perfil()
+
+    def _anadir_medico(self, _=None) -> None:
+        ok, txt = vincular_medico(self.db, self.uuid, self.email_medico.value or "")
+        self.estado = txt
+        if ok:
+            self.email_medico.value = ""
         self.app.mostrar_perfil()
 
     def build(self) -> ft.Control:
@@ -41,7 +58,11 @@ class PerfilPatient:
             K.tarjeta(K.seccion("Mi EM (lo pone tu unidad a partir de tu historia clínica)"),
                       fila("Tipo", ficha.get("tipo_em")), fila("Año del diagnóstico", ficha.get("anio_dx")), fila("Tratamiento", ficha.get("tratamiento")),
                       fila("EDSS", ficha.get("edss")), fila("Otras condiciones", ", ".join(ficha.get("comorbilidades") or []))),
-            K.tarjeta(K.seccion("Mi unidad de EM"), *([fila("Profesional", u["name"]) for u in unidad] or [K.texto("Aún no estás vinculado a ninguna unidad.", 16, K.GRIS)]),
+            K.tarjeta(K.seccion("Mi unidad de EM"),
+                      *([fila("Profesional", u["name"]) for u in unidad] or [K.texto("Aún no estás vinculado a ninguna unidad.", 16, K.GRIS)]),
+                      K.texto("Añade aquí el correo de tu profesional de la unidad de EM; te verá en su semáforo.", 14, K.GRIS),
+                      self.email_medico,
+                      ft.Row([K.boton_grande("Añadir a mi unidad", self._anadir_medico, seleccionado=True)]),
                       K.texto("Enfermera de referencia: 932 483 000", bold=True)),
             K.tarjeta(K.seccion("Probar Kairos"), K.texto(f"Tienes {n} días registrados."),
                       K.texto("Puedes cargar 90 días de ejemplo para ver patrones y previsiones desde hoy.", 15, K.GRIS),

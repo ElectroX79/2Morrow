@@ -2,7 +2,7 @@
 Propósito:
     Pestaña "Semáforo" del médico: todos sus pacientes por color (rojo = síntomas > 24 h o urgencia: llamar;
     ámbar = riesgo alto mañana; verde = estable), con cifras del panel, cansancio de 14 días, adherencia y desencadenante.
-    Desde aquí se abre la ficha o el informe de visita, y se añaden o dan de baja pacientes.
+    Desde aquí se abre la ficha o el informe de visita, y se dan de baja pacientes (el alta la hace el propio paciente).
 
 Dependencias / Tablas: flet, theme_kairos, doctor_page.kairos_pacientes, kairos_data (Doc-Patient, Users), kairos_service.
 
@@ -17,7 +17,7 @@ import flet as ft
 
 import theme_kairos as K
 from doctor_page.kairos_pacientes import pacientes_con_registros
-from kairos_data import desvincular_paciente, vincular_paciente
+from kairos_data import desvincular_paciente
 from kairos_service import informe_visita, prediccion_manana
 
 COL = {"r": K.ROJO, "a": K.AMBAR, "g": K.VERDE}
@@ -50,17 +50,7 @@ class SemaforoDoctor:
         self.raiz = ft.Container(expand=True)
         self.estado = ""
         self.baja_pendiente: str | None = None
-        self.email = ft.TextField(label="Correo del paciente (ya registrado en Kairos)", text_size=16, border_radius=12, bgcolor="white", width=380,
-                                  keyboard_type=ft.KeyboardType.EMAIL, on_submit=self._anadir)
         self._cache: list[dict] | None = None
-
-    def _anadir(self, _=None) -> None:
-        ok, txt = vincular_paciente(self.db, self.uuid, self.email.value or "")
-        self.estado = txt
-        if ok:
-            self.email.value = ""
-            self._cache = None
-        self._pintar()
 
     def _pedir_baja(self, pid: str | None) -> None:
         self.baja_pendiente = pid
@@ -110,10 +100,10 @@ class SemaforoDoctor:
                     for t, v in cifras], spacing=10)]
         if self.estado:
             hijos.append(K.tarjeta(K.texto(self.estado, 16, K.NARANJA_OSCURO, True), bg=K.NARANJA_CLARO, padding=12))
-        hijos += [self._fila(r) for r in filas] or [K.vacio("Aún no tienes pacientes. Añádelos con su correo.")]
-        hijos.append(K.tarjeta(K.seccion("Añadir paciente"), ft.Row([self.email, ft.Button("Añadir", icon=ft.Icons.PERSON_ADD_ROUNDED, bgcolor=K.NARANJA,
-                                                                                          color="white", on_click=self._anadir)], wrap=True),
-                               K.texto("El paciente se registra en Kairos con su correo; después lo añades aquí.", 13, K.GRIS)))
+        hijos += [self._fila(r) for r in filas] or [K.vacio("Aún no tienes pacientes. Cada paciente te añade desde su Perfil › Mi unidad de EM.")]
+        hijos.append(K.tarjeta(K.seccion("Cómo te añaden"),
+                               K.texto("Cada paciente te añade desde su Perfil › Mi unidad de EM con tu correo:", 13, K.GRIS),
+                               K.texto(self.app.perfil.get("email") or "—", 15, K.TINTA, True)))
         return hijos
 
     def _pintar(self) -> None:

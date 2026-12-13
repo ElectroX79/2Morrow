@@ -9,7 +9,7 @@ Dependencias / Tablas:
     Patient, Doc-Patient, LogPatient, Family-Patient, Ficha y Mensaje. No toca Supabase.
 
 Contrato de Entrada/Salida:
-    DemoDatabase() -> DatabaseManager en memoria, ya sembrado (1 médica, 8 pacientes con 90 días, 1 familiar).
+    DemoDatabase() -> DatabaseManager en memoria, ya sembrado (2 profesionales, 8 pacientes con 90 días, 1 familiar).
     DemoDatabase.perfil(rol: str) -> dict   perfil {"UUID", "name", "email", "role"} para entrar como ese rol.
     Los datos se pierden al cerrar la app.
 """
@@ -24,6 +24,7 @@ from typing import Any
 from data_base import DatabaseManager
 
 DOCTORA = "00000000-0000-4000-8000-000000000d01"
+DOCTOR2 = "00000000-0000-4000-8000-000000000d02"  # segundo profesional: sirve para probar que el paciente lo añade
 FAMILIAR = "00000000-0000-4000-8000-000000000f01"
 COHORTE = [  # (paciente del dataset, nombre, sexo, provincia)
     ("PAC_006", "Marta García", "Femenino", "Barcelona"), ("PAC_018", "Jordi Puig", "Masculino", "Girona"),
@@ -180,8 +181,9 @@ class DemoDatabase(DatabaseManager):
 
         s = self._client.store
         s["Users"] = [{"UUID": DOCTORA, "name": "Dra. Laura Ruiz", "email": "dra.ruiz@demo.kairos", "role": "Doctor"},
+                      {"UUID": DOCTOR2, "name": "Dr. Marc Soler", "email": "marc.soler@demo.kairos", "role": "Doctor"},
                       {"UUID": FAMILIAR, "name": "Jordi García", "email": "jordi@demo.kairos", "role": "Familiar"}]
-        s["Doctor"], s["Patient"], s["Doc-Patient"], s["LogPatient"] = [{"UUID": DOCTORA}], [], [], []
+        s["Doctor"], s["Patient"], s["Doc-Patient"], s["LogPatient"] = [{"UUID": DOCTORA}, {"UUID": DOCTOR2}], [], [], []
         s["Family-Patient"], s["Ficha"], s["Mensaje"] = [], [], []
         hoy = datetime.now().astimezone().replace(hour=20, minute=0, second=0, microsecond=0)
         reloj = itertools.count()
@@ -211,12 +213,17 @@ class DemoDatabase(DatabaseManager):
         s["Family-Patient"].append({"UUID_FAM": FAMILIAR, "UUID_Patient": marta, "relacion": "Pareja", "comparte_prevision": True,
                                     "comparte_notas": True, "starttime": (hoy - timedelta(days=30)).isoformat(), "endtime": None})
         # Gastos e impacto de ejemplo para Marta (para ver el coste oculto en el informe)
-        cats = [("Taxi o transporte", 18), ("Fisioterapia", 45), ("Farmacia", 12), ("Ayuda en casa", 60), ("Aire acondicionado", 35)]
+        cats = [("Taxi o transporte", 18, "Taxi a la consulta", False),
+                ("Fisioterapia", 45, "Sesión de fisioterapia", True),
+                ("Farmacia", 12, "Medicación", True),
+                ("Ayuda en casa", 60, "Ayuda para la limpieza", True),
+                ("Aire acondicionado", 35, "Factura de la luz", True)]
         for d in range(0, 88, 3):
-            c, imp = cats[d % len(cats)]
+            c, imp, concepto, factura = cats[d % len(cats)]
             dt = hoy - timedelta(days=d, hours=2, microseconds=next(reloj))
             s["LogPatient"].append({"UUID": marta, "datetime": dt.isoformat(), "event_type": "gasto",
-                                    "data": {"fecha": dt.date().isoformat(), "categoria": c, "importe_eur": imp + (d % 7) * 3}})
+                                    "data": {"fecha": dt.date().isoformat(), "categoria": c, "importe_eur": imp + (d % 7) * 3,
+                                             "concepto": concepto, "factura": factura}})
             if d % 9 == 0:
                 s["LogPatient"].append({"UUID": marta, "datetime": (dt - timedelta(minutes=5)).isoformat(), "event_type": "impacto",
                                         "data": {"fecha": dt.date().isoformat(), "trabajo_perdido": int(d % 2 == 0), "planes_cancelados": int(d % 2 == 1)}})
