@@ -22,6 +22,7 @@ import theme_kairos as K
 from kairos_data import guardar_evento, leer_registros, perfil_paciente, ultimo_evento
 from kairos_flujos import guardar_dia
 from kairos_service import SINTOMAS, SINTOMAS_ES
+from patient_page.voz import VozCheckin
 from weather_service import tmax_hoy_manana
 
 PREGUNTAS = [
@@ -44,7 +45,16 @@ class RegistrarPatient:
     def __init__(self, app) -> None:
         self.app = app
         self.raiz = ft.Container(expand=True)
+        self.voz = VozCheckin(app.page, self._desde_voz)
         self._reset()
+
+    def _desde_voz(self, campos: dict, _texto: str) -> None:
+        """La voz rellena las respuestas; saltamos a la primera pregunta que falte (o a síntomas para revisar)."""
+        self.sint |= set(campos.pop("sintomas", []))
+        self.resp.update(campos)
+        faltan = [i for i, p in enumerate(PREGUNTAS) if p[0] not in self.resp]
+        self.paso = faltan[0] if faltan else len(PREGUNTAS)
+        self._pintar()
 
     def _reset(self) -> None:
         self.paso, self.resp, self.sint, self.urg = 0, {}, set(), set()
@@ -108,7 +118,8 @@ class RegistrarPatient:
         botones = [ft.Row([K.boton_grande(o, on_click=lambda e, v=v: self._responder(campo, v), seleccionado=self.resp.get(campo) == v)])
                    for o, v in zip(opciones, valores)]
         atras = [ft.TextButton("Atrás", icon=ft.Icons.ARROW_BACK_ROUNDED, on_click=lambda e: self._atras())] if self.paso else []
-        return [self._progreso(), K.titulo(preg), *botones, *atras]
+        voz = [self.voz.build()] if self.paso == 0 else []
+        return [self._progreso(), *voz, K.titulo(preg), *botones, *atras]
 
     def _atras(self) -> None:
         self.paso = max(0, self.paso - 1)

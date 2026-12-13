@@ -1,51 +1,45 @@
-"""
-Propósito: Punto de entrada de Kairos. Muestra el login (Supabase o modo demo sin cuenta) y abre la app según el rol:
-    Paciente, Familiar o Doctor (unidad de EM).
-Dependencias / Tablas: flet, login_page, patient_page, familiar_page, doctor_page, DatabaseManager. Users (rol) vía login.
-Contrato de Entrada/Salida: python app/app.py  ->  servidor web en http://localhost:$PORT (8550 por defecto).
-    Sirve app/assets/ (los PDF de los informes en /informes/...).
-"""
+"""Kairos entry point: login and app by role (Paciente, Familiar, Doctor)."""
 import os
 
 import flet as ft
 
 import theme_kairos as K
 from data_base import DatabaseManager
-from doctor_page.general_manager import GeneralManagerDoctor
-from familiar_page.general_manager import GeneralManagerFamiliar
+from doctor_page.general_manager import DoctorManager
+from familiar_page.general_manager import FamilyManager
 from login_page import LoginPage
-from patient_page.general_manager import GeneralManagerPatient
+from patient_page.general_manager import PatientManager
 
 
 def main(page: ft.Page) -> None:
     page.title = "Kairos"
     page.theme_mode = ft.ThemeMode.LIGHT
-    page.theme = ft.Theme(color_scheme_seed=K.NARANJA)
-    page.bgcolor = K.FONDO
+    page.theme = ft.Theme(color_scheme_seed=K.ORANGE)
+    page.bgcolor = K.BACKGROUND
     page.padding = 0
 
-    def mostrar_login() -> None:
+    def show_login() -> None:
         page.controls.clear()
-        page.add(LoginPage(page, on_login_success=abrir_app).build())
+        page.add(LoginPage(page, on_login_success=open_app).build())
         page.update()
 
-    def abrir_app(db: DatabaseManager, perfil: dict) -> None:
+    def open_app(db: DatabaseManager, profile: dict) -> None:
         page.controls.clear()
-        rol = perfil.get("role")
-        if rol == "Paciente":
-            vista = GeneralManagerPatient(page, db, perfil, on_logout=mostrar_login)
-        elif rol == "Doctor":
-            vista = GeneralManagerDoctor(page, db, perfil, on_logout=mostrar_login)
-        elif rol == "Familiar":
-            vista = GeneralManagerFamiliar(page, db, perfil, on_logout=mostrar_login)
+        role = profile.get("role")
+        if role == "Paciente":
+            view = PatientManager(page, db, profile, on_logout=show_login)
+        elif role == "Doctor":
+            view = DoctorManager(page, db, profile, on_logout=show_login)
+        elif role == "Familiar":
+            view = FamilyManager(page, db, profile, on_logout=show_login)
         else:
-            page.add(ft.Text("No encontramos tu perfil en Users. Vuelve a registrarte.", size=18), ft.TextButton("Volver", on_click=lambda _: mostrar_login()))
+            page.add(ft.Text("No trobem el teu perfil a Users. Torna a registrar-te.", size=18), ft.TextButton("Torna", on_click=lambda _: show_login()))
             page.update()
             return
-        page.add(ft.Container(content=vista.build(), expand=True))
+        page.add(ft.Container(content=view.build(), expand=True))
         page.update()
 
-    mostrar_login()
+    show_login()
 
 
 if __name__ == "__main__":

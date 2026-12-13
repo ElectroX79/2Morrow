@@ -1,9 +1,4 @@
-"""
-Propósito: Pantalla de acceso de Kairos: iniciar sesión o registrarse en Supabase (Paciente, Familiar o Doctor) y
-    probar la app sin cuenta (modo demostración en memoria con datos de ejemplo).
-Dependencias / Tablas: flet, DatabaseManager (Supabase Auth), demo_backend.DemoDatabase. Inserta en Users y Doctor/Patient al registrarse.
-Contrato de Entrada/Salida: LoginPage(page, on_login_success: Callable[[DatabaseManager, dict], None]) -> build() -> ft.Container
-"""
+"""Access screen: login/signup on Supabase or demo mode."""
 import flet as ft
 from data_base import DatabaseManager
 from enum import Enum
@@ -11,8 +6,11 @@ from enum import Enum
 
 class Role(Enum):
     Doctor = "Doctor"
-    Paciente = "Paciente"
-    Familiar = "Familiar"
+    Patient = "Paciente"
+    FamilyMember = "Familiar"
+
+
+ROLE_OPTIONS = {"Doctor": "Professional de la unitat d'EM", "Paciente": "Persona amb EM", "Familiar": "Família o entorn"}
 
 
 class LoginPage:
@@ -20,55 +18,53 @@ class LoginPage:
         self.page = page
         self.on_login_success = on_login_success
         self.db = DatabaseManager()
-        self.modo_registro = False  # False = Login, True = Signup
+        self.signup_mode = False  # False = Login, True = Signup
 
-        # Campo Nombre (solo visible en modo registro)
-        self.nombre_input = ft.TextField(
-            label="Nombre completo",
+        self.name_input = ft.TextField(
+            label="Nom complet",
             hint_text="Marta García",
             prefix_icon=ft.Icons.PERSON_OUTLINE_ROUNDED,
             border_radius=12,
             bgcolor="#F8FAFC",
             border_color="#E2E8F0",
             visible=False,
-            on_submit=self.procesar_formulario,
+            on_submit=self.submit_form,
         )
 
         self.email_input = ft.TextField(
-            label="Correo electrónico",
-            hint_text="tu@correo.com",
+            label="Correu electrònic",
+            hint_text="tu@correu.com",
             prefix_icon=ft.Icons.EMAIL_OUTLINED,
             border_radius=12,
             bgcolor="#F8FAFC",
             border_color="#E2E8F0",
-            on_submit=self.procesar_formulario,
+            on_submit=self.submit_form,
         )
 
         self.password_input = ft.TextField(
-            label="Contraseña",
+            label="Contrasenya",
             prefix_icon=ft.Icons.LOCK_OUTLINE_ROUNDED,
             password=True,
             can_reveal_password=True,
             border_radius=12,
             bgcolor="#F8FAFC",
             border_color="#E2E8F0",
-            on_submit=self.procesar_formulario,
+            on_submit=self.submit_form,
         )
 
-        # Selector de Rol (solo visible en modo registro)
-        self.rol_input = ft.Dropdown(
-            label="¿Quién eres?",
+        self.role_input = ft.Dropdown(
+            label="Qui ets?",
             leading_icon=ft.Icons.BADGE_OUTLINED,
             border_radius=12,
             bgcolor="#F8FAFC",
             border_color="#E2E8F0",
             width=336,
-            value=Role.Paciente.value,
-            options=[ft.dropdown.Option(rol.value, {"Doctor": "Profesional de la unidad de EM", "Paciente": "Persona con EM", "Familiar": "Familia o entorno"}[rol.value]) for rol in Role],
+            value=Role.Patient.value,
+            options=[ft.dropdown.Option(role.value, ROLE_OPTIONS[role.value]) for role in Role],
             visible=False,
         )
 
-        self.mensaje_estado = ft.Text(
+        self.status_message = ft.Text(
             value="",
             color="#E11D48",
             size=13,
@@ -76,22 +72,22 @@ class LoginPage:
             visible=False,
         )
 
-        self.titulo_texto = ft.Text(
+        self.title_text = ft.Text(
             "Kairos",
             size=24,
             weight=ft.FontWeight.BOLD,
             color="#0F172A",
         )
 
-        self.subtitulo_texto = ft.Text(
-            "Sabe cómo estarás mañana y reparte tu energía",
+        self.subtitle_text = ft.Text(
+            "Sap com estaràs demà i reparteix la teva energia",
             size=13,
             color="#64748B",
         )
 
-        self.boton_texto = ft.Text("Iniciar Sesión", size=15, weight=ft.FontWeight.W_600)
-        self.boton_principal = ft.Button(
-            content=self.boton_texto,
+        self.button_text = ft.Text("Inicia la sessió", size=15, weight=ft.FontWeight.W_600)
+        self.main_button = ft.Button(
+            content=self.button_text,
             bgcolor="#E8701A",
             color="white",
             width=float("inf"),
@@ -99,151 +95,148 @@ class LoginPage:
             style=ft.ButtonStyle(
                 shape=ft.RoundedRectangleBorder(radius=12),
             ),
-            on_click=self.procesar_formulario,
+            on_click=self.submit_form,
         )
 
-        self.boton_cambiar_modo = ft.TextButton(
-            content=ft.Text("¿No tienes cuenta? Regístrate aquí", color="#E8701A", size=13),
-            on_click=self.alternar_modo,
+        self.toggle_mode_button = ft.TextButton(
+            content=ft.Text("No tens compte? Registra't aquí", color="#E8701A", size=13),
+            on_click=self.toggle_mode,
         )
 
-    def alternar_modo(self, e):
-        self.modo_registro = not self.modo_registro
-        self.mensaje_estado.visible = False
+    def toggle_mode(self, e):
+        self.signup_mode = not self.signup_mode
+        self.status_message.visible = False
 
-        # Mostrar u ocultar campos exclusivos de registro
-        self.nombre_input.visible = self.modo_registro
-        self.rol_input.visible = self.modo_registro
+        self.name_input.visible = self.signup_mode
+        self.role_input.visible = self.signup_mode
 
-        if self.modo_registro:
-            self.titulo_texto.value = "Crear Cuenta"
-            self.subtitulo_texto.value = "Registra un nuevo usuario en el sistema"
-            self.boton_texto.value = "Registrarme"
-            self.boton_cambiar_modo.content.value = "¿Ya tienes cuenta? Inicia sesión"
+        if self.signup_mode:
+            self.title_text.value = "Crea un compte"
+            self.subtitle_text.value = "Registra un usuari nou al sistema"
+            self.button_text.value = "Registra'm"
+            self.toggle_mode_button.content.value = "Ja tens compte? Inicia la sessió"
         else:
-            self.titulo_texto.value = "Kairos"
-            self.subtitulo_texto.value = "Sabe cómo estarás mañana y reparte tu energía"
-            self.boton_texto.value = "Iniciar Sesión"
-            self.boton_cambiar_modo.content.value = "¿No tienes cuenta? Regístrate aquí"
+            self.title_text.value = "Kairos"
+            self.subtitle_text.value = "Sap com estaràs demà i reparteix la teva energia"
+            self.button_text.value = "Inicia la sessió"
+            self.toggle_mode_button.content.value = "No tens compte? Registra't aquí"
 
         self.page.update()
 
-    def mostrar_mensaje(self, texto: str, es_error: bool = True):
-        self.mensaje_estado.value = texto
-        self.mensaje_estado.color = "#E11D48" if es_error else "#16A34A"
-        self.mensaje_estado.visible = True
+    def show_message(self, text: str, is_error: bool = True):
+        self.status_message.value = text
+        self.status_message.color = "#E11D48" if is_error else "#16A34A"
+        self.status_message.visible = True
         self.page.update()
 
-    def set_cargando(self, cargando: bool):
-        self.boton_principal.disabled = cargando
-        if cargando:
-            self.boton_texto.value = "Conectando..."
+    def set_loading(self, loading: bool):
+        self.main_button.disabled = loading
+        if loading:
+            self.button_text.value = "Connectant..."
         else:
-            self.boton_texto.value = "Registrarme" if self.modo_registro else "Iniciar Sesión"
+            self.button_text.value = "Registra'm" if self.signup_mode else "Inicia la sessió"
         self.page.update()
 
-    def _registrar_en_tablas(self, user_id: str, nombre: str, email: str, rol: Role) -> bool:
-        """Inserta el usuario en Users y su UUID en la tabla específica según su rol."""
-        # 1. Insertar primero en la tabla central "Users" (única fuente de name, email y role)
+    def _register_in_tables(self, user_id: str, name: str, email: str, role: Role) -> bool:
+        """Inserts the user into Users and their UUID into the role-specific table."""
+        # 1. First insert into the central "Users" table (single source of name, email and role)
         res_user = self.db.insert_rows_database(
             "Users",
             {
                 "UUID": user_id,
-                "name": nombre,
+                "name": name,
                 "email": email,
-                "role": rol.value,
+                "role": role.value,
             },
         )
         if not res_user:
             return False
 
-        # 2. Insertar únicamente el UUID en la tabla hija correspondiente
-        if rol == Role.Doctor:
-            res_rol = self.db.insert_rows_database("Doctor", {"UUID": user_id})
-            return bool(res_rol)
+        # 2. Insert only the UUID into the matching child table
+        if role == Role.Doctor:
+            res_role = self.db.insert_rows_database("Doctor", {"UUID": user_id})
+            return bool(res_role)
 
-        elif rol == Role.Paciente:
-            res_rol = self.db.insert_rows_database("Patient", {"UUID": user_id})
-            return bool(res_rol)
+        elif role == Role.Patient:
+            res_role = self.db.insert_rows_database("Patient", {"UUID": user_id})
+            return bool(res_role)
 
-        # Si es Familiar, queda registrado en "Users" con role="Familiar"
+        # Family members stay registered in "Users" with role="Familiar"
         return True
 
-    def procesar_formulario(self, e):
-        nombre = self.nombre_input.value.strip()
+    def submit_form(self, e):
+        name = self.name_input.value.strip()
         email = self.email_input.value.strip().lower()
         password = self.password_input.value.strip()
-        rol_seleccionado = Role(self.rol_input.value)
+        selected_role = Role(self.role_input.value)
 
-        if not email or not password or (self.modo_registro and not nombre):
-            self.mostrar_mensaje("Por favor, completa todos los campos obligatorios.")
+        if not email or not password or (self.signup_mode and not name):
+            self.show_message("Si us plau, completa tots els camps obligatoris.")
             return
 
         if len(password) < 6:
-            self.mostrar_mensaje("La contraseña debe tener al menos 6 caracteres.")
+            self.show_message("La contrasenya ha de tenir com a mínim 6 caràcters.")
             return
 
-        self.mensaje_estado.visible = False
-        self.set_cargando(True)
+        self.status_message.visible = False
+        self.set_loading(True)
 
-        if self.modo_registro:
-            exito_auth = self.db.signup(email, password)
-            if exito_auth and self.db.user_status and self.db.user_status.user:
+        if self.signup_mode:
+            signup_ok = self.db.signup(email, password)
+            if signup_ok and self.db.user_status and self.db.user_status.user:
                 user_id = self.db.user_status.user.id
-                exito_db = self._registrar_en_tablas(user_id, nombre, email, rol_seleccionado)
+                saved = self._register_in_tables(user_id, name, email, selected_role)
 
-                self.set_cargando(False)
-                if exito_db:
-                    self.mostrar_mensaje(
-                        f"Cuenta de {rol_seleccionado.value} creada. Inicia sesión.",
-                        es_error=False,
+                self.set_loading(False)
+                if saved:
+                    self.show_message(
+                        "Compte creat. Inicia la sessió.",
+                        is_error=False,
                     )
-                    self.modo_registro = False
-                    self.nombre_input.visible = False
-                    self.rol_input.visible = False
-                    self.titulo_texto.value = "Kairos"
-                    self.subtitulo_texto.value = "Sabe cómo estarás mañana y reparte tu energía"
-                    self.boton_texto.value = "Iniciar Sesión"
-                    self.boton_cambiar_modo.content.value = "¿No tienes cuenta? Regístrate aquí"
+                    self.signup_mode = False
+                    self.name_input.visible = False
+                    self.role_input.visible = False
+                    self.title_text.value = "Kairos"
+                    self.subtitle_text.value = "Sap com estaràs demà i reparteix la teva energia"
+                    self.button_text.value = "Inicia la sessió"
+                    self.toggle_mode_button.content.value = "No tens compte? Registra't aquí"
                     self.page.update()
                 else:
-                    self.mostrar_mensaje("Usuario creado en Auth, pero falló al guardar en tablas (revisa RLS).")
+                    self.show_message("Usuari creat a Auth, però ha fallat en desar a les taules (revisa RLS).")
             else:
-                self.set_cargando(False)
-                self.mostrar_mensaje("No se pudo crear la cuenta. Revisa el correo o la conexión.")
+                self.set_loading(False)
+                self.show_message("No s'ha pogut crear el compte. Revisa el correu o la connexió.")
         else:
-            exito = self.db.login(email, password)
-            if exito and self.db.logged():
-                # Consultamos su perfil en la tabla "Users" para saber su rol y nombre
+            login_ok = self.db.login(email, password)
+            if login_ok and self.db.logged():
                 user_id = self.db.user_status.user.id
-                perfil = self._obtener_perfil_usuario(user_id)
-                self.set_cargando(False)
+                profile = self._get_user_profile(user_id)
+                self.set_loading(False)
 
                 self.page.controls.clear()
-                # Pasamos tanto self.db como el diccionario perfil (UUID, name, email, role)
-                self.on_login_success(self.db, perfil)
+                self.on_login_success(self.db, profile)
             else:
-                self.set_cargando(False)
-                self.mostrar_mensaje("Correo o contraseña incorrectos.")
+                self.set_loading(False)
+                self.show_message("Correu o contrasenya incorrectes.")
 
-    def _obtener_perfil_usuario(self, user_id: str) -> dict:
-        """Busca la fila del usuario en la tabla Users."""
+    def _get_user_profile(self, user_id: str) -> dict:
+        """Looks up the user's row in the Users table."""
         try:
             res = self.db._client.table("Users").select("*").eq("UUID", user_id).execute()
             return res.data[0] if res.data else {}
         except Exception as e:
-            print(f"Error obteniendo perfil: {e}")
+            print(f"Error getting profile: {e}")
             return {}
 
-    def entrar_demo(self, rol: str) -> None:
-        """Modo demostración: base de datos en memoria con pacientes de ejemplo (no toca Supabase)."""
+    def enter_demo(self, role: str) -> None:
+        """Demo mode: in-memory database with sample patients (does not touch Supabase)."""
         from demo_backend import DemoDatabase
         db = DemoDatabase()
         self.page.controls.clear()
-        self.on_login_success(db, db.perfil(rol))
+        self.on_login_success(db, db.profile(role))
 
     def build(self) -> ft.Container:
-        tarjeta_login = ft.Container(
+        login_card = ft.Container(
             width=400,
             bgcolor="white",
             border_radius=20,
@@ -270,25 +263,25 @@ class LoginPage:
                     ft.Column(
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         spacing=4,
-                        controls=[self.titulo_texto, self.subtitulo_texto],
+                        controls=[self.title_text, self.subtitle_text],
                     ),
                     ft.Container(height=2),
-                    self.nombre_input,     # Visible solo en registro
+                    self.name_input,     # Visible only on signup
                     self.email_input,
                     self.password_input,
-                    self.rol_input,        # Visible solo en registro
-                    self.mensaje_estado,
-                    self.boton_principal,
-                    self.boton_cambiar_modo,
+                    self.role_input,      # Visible only on signup
+                    self.status_message,
+                    self.main_button,
+                    self.toggle_mode_button,
                     ft.Divider(),
-                    ft.Text("Probar sin cuenta (datos de ejemplo)", size=13, color="#64748B"),
+                    ft.Text("Prova sense compte (dades d'exemple)", size=13, color="#64748B"),
                     ft.Row(
                         alignment=ft.MainAxisAlignment.CENTER,
                         wrap=True,
                         controls=[
-                            ft.OutlinedButton("Paciente", icon=ft.Icons.PERSON_ROUNDED, on_click=lambda e: self.entrar_demo("Paciente")),
-                            ft.OutlinedButton("Familiar", icon=ft.Icons.FAVORITE_ROUNDED, on_click=lambda e: self.entrar_demo("Familiar")),
-                            ft.OutlinedButton("Unidad de EM", icon=ft.Icons.LOCAL_HOSPITAL_ROUNDED, on_click=lambda e: self.entrar_demo("Doctor")),
+                            ft.OutlinedButton("Pacient", icon=ft.Icons.PERSON_ROUNDED, on_click=lambda e: self.enter_demo("Paciente")),
+                            ft.OutlinedButton("Familiar", icon=ft.Icons.FAVORITE_ROUNDED, on_click=lambda e: self.enter_demo("Familiar")),
+                            ft.OutlinedButton("Unitat d'EM", icon=ft.Icons.LOCAL_HOSPITAL_ROUNDED, on_click=lambda e: self.enter_demo("Doctor")),
                         ],
                     ),
                 ],
@@ -299,6 +292,6 @@ class LoginPage:
             expand=True,
             bgcolor="#F6F3EE",
             alignment=ft.Alignment(0, 0),
-            content=ft.Column([tarjeta_login], scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            content=ft.Column([login_card], scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                               alignment=ft.MainAxisAlignment.CENTER),
         )

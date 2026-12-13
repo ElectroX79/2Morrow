@@ -85,7 +85,7 @@ class DatabaseManager:
             res = self._client.table(table_name).select("*").execute()
             return res.data
         except APIError as e:
-            print(f"Error en SELECT ({table_name}): {e.message}")
+            print(f"SELECT error ({table_name}): {e.message}")
             return []
 
     def insert_rows_database(self, table_name: str, rows: dict | list[dict]) -> list[dict]:
@@ -93,7 +93,7 @@ class DatabaseManager:
             res = self._client.table(table_name).insert(rows).execute()
             return res.data
         except APIError as e:
-            print(f"Error en INSERT ({table_name}): {e.message}")
+            print(f"INSERT error ({table_name}): {e.message}")
             return []
 
     def delete_row_by_id(self, table_name: str, row_id: str) -> bool:
@@ -101,31 +101,31 @@ class DatabaseManager:
             res = self._client.table(table_name).delete().eq("id", row_id).execute()
 
             if not res.data:
-                print(f"No se encontró ningún registro en {table_name} con id: {row_id}")
+                print(f"No record found in {table_name} with id: {row_id}")
                 return False
 
-            print("Registro eliminado:", res.data[0])
+            print("Record deleted:", res.data[0])
             return True
 
         except APIError as e:
-            print(f"Error al eliminar ({table_name}): {e.message}")
+            print(f"DELETE error ({table_name}): {e.message}")
             return False
 
-    def update_row_by_id(self, table_name: str, row_id: str, datos_nuevos: dict) -> dict | None:
+    def update_row_by_id(self, table_name: str, row_id: str, new_data: dict) -> dict | None:
         try:
             res = (
                 self._client.table(table_name)
-                .update(datos_nuevos)
+                .update(new_data)
                 .eq("id", row_id)
                 .execute()
             )
 
             if not res.data:
-                print(f"No se encontró ningún registro en {table_name} con id: {row_id}")
+                print(f"No record found in {table_name} with id: {row_id}")
                 return None
 
             return res.data[0]
 
         except APIError as e:
-            print(f"Error al actualizar ({table_name}): {e.message}")
+            print(f"UPDATE error ({table_name}): {e.message}")
             return None

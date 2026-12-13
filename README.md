@@ -2,10 +2,10 @@
 
 Kairos
 
-> **!!! Reglas de Desarrollo y Arquitectura (Obligatorio):**  
-> Si eres un desarrollador (humano o IA), antes de crear, modificar o refactorizar código o esquemas de base de datos, **debes leer y cumplir estrictamente los contratos y estándares definidos en [`ARCHITECTURE.md`](./ARCHITECTURE.md)** (y consultar [`CHANGES_ARCHITECTURE.md`](./CHANGES_ARCHITECTURE.md) si existe).
+> **!!! Development and Architecture Rules (Mandatory):**
+> If you are a developer (human or AI), before creating, modifying or refactoring code or database schemas, **you must read and strictly comply with the contracts and standards defined in [`ARCHITECTURE.md`](./ARCHITECTURE.md)** (and consult [`CHANGES_ARCHITECTURE.md`](./CHANGES_ARCHITECTURE.md) if it exists).
 ## Getting started
-Clonar el repositorio y colocarte:
+Clone the repository and move into it:
 ```bash
 # Windows/Linux/macOS
 git clone https://github.com/ElectroX79/2Morrow
@@ -13,7 +13,7 @@ cd 2Morrow
 git pull
 ```
 
-Tendréis que crear un entorno virtual para poder instalar las dependencias:
+You will need to create a virtual environment to be able to install the dependencies:
 ```bash
 # Windows:
 python -m venv .venv
@@ -23,12 +23,12 @@ python3 -m venv .venv
 ```
 
 
-A partir de aqui deberas repetir estos pasos al incio de cada sesion.
-Para sincronizar con el repositorio:
+From this point on you must repeat these steps at the start of every session.
+To sync with the repository:
 ```bash
 git pull
 ```
-Para activar el entorno virtual:
+To activate the virtual environment:
 ```bash
 #Windows (CMD)	
 .venv\Scripts\activate.bat
@@ -40,7 +40,7 @@ Para activar el entorno virtual:
 source .venv/bin/activate
 ```
 
-Instalar las dependencias (y en cada sesion por si se introduce una nueva)
+Install the dependencies (and in every session, in case a new one is introduced)
 ```bash
 # Windows/Linux/macOS:
 pip install -r requirements.txt
@@ -50,22 +50,22 @@ Done.
 
 ---
 
-## Kairos: cómo arrancar la app
+## Kairos: how to start the app
 
-1. **Base de datos (una vez):** en Supabase › SQL Editor, ejecutar `database_scripts/migracion_kairos.sql`.
-   Añade las tablas `Family-Patient`, `Ficha` y `Mensaje` con sus políticas RLS. No borra nada y se puede ejecutar varias veces.
-   (`create_table.sql` contiene lo mismo al final, para instalaciones desde cero.)
-2. **Dependencias:** `pip install -r requirements.txt` (scikit-learn tiene que ser la 1.9.1 por los `.pkl`).
-3. **Arrancar:** `python app/app.py` (abre el navegador; puerto con la variable `PORT` si hace falta).
-4. **Entrar:**
-   - Con cuenta: registrarse como *Persona con EM*, *Familia o entorno* o *Profesional de la unidad de EM*.
-   - Sin cuenta: botones **Probar sin cuenta** (Paciente, Familiar, Unidad de EM). Usa datos en memoria con 8 pacientes del dataset; no toca Supabase.
-5. **Datos de ejemplo en una cuenta real:** como paciente, *Perfil › Cargar 90 días de ejemplo* sube 90 días de `dataset_kairos.csv` a `LogPatient`.
-   Para que la unidad vea a un paciente: el paciente, en *Perfil › Mi unidad de EM*, añade el correo del profesional; aparecerá solo en el semáforo de la unidad. Para la familia: el paciente, en *Los míos › Mi gente*, añade el correo del familiar.
-6. **Modelo (opcional):** `python prediction_models/train_fatigue.py` vuelve a entrenar `models_artifacts/modelo_cansancio_manana.pkl`.
+1. **Database (once):** in Supabase › SQL Editor, run `database_scripts/migracion_kairos.sql`.
+   It adds the `Family-Patient`, `Ficha` and `Mensaje` tables with their RLS policies. It deletes nothing and can be run several times.
+   (`create_table.sql` contains the same at the end, for installations from scratch.)
+2. **Dependencies:** `pip install -r requirements.txt` (scikit-learn must be 1.9.1 because of the `.pkl` files).
+3. **Start:** `python app/app.py` (opens the browser; port via the `PORT` variable if needed).
+4. **Sign in:**
+   - With an account: sign up as *Person with MS*, *Family or environment* or *MS unit professional*.
+   - Without an account: **Try without an account** buttons (Patient, Family member, MS Unit). Uses in-memory data with 8 patients from the dataset; does not touch Supabase.
+5. **Sample data in a real account:** as a patient, *Profile › Load 90 days of sample data* uploads 90 days of `dataset_kairos.csv` to `LogPatient`.
+   For the unit to see a patient: the patient, in *Profile › My MS unit*, adds the professional's email; it will appear only in the unit's traffic light. For the family: the patient, in *My people › My people*, adds the family member's email.
+6. **Model (optional):** `python prediction_models/train_fatigue.py` retrains `models_artifacts/modelo_cansancio_manana.pkl`.
 
-Qué hace cada rol:
-- **Paciente:** Mañana (previsión en palabras, motivos y plan), Registrar (3 preguntas + síntomas, regla de 24 h, cuestionario mensual), Patrones, Los míos (notas, mensajes, a quién compartes), Gastos (libro de gastos y facturas con historial, filtros y totales).
-- **Familiar:** previsión de mañana y cómo ayudar, avisos, notas que el paciente comparte y mensajes. Nunca ve síntomas ni gastos.
-- **Unidad de EM:** semáforo de pacientes, ficha clínica editable (tipo de EM, EDSS, comorbilidades, Barthel, HADS-D, episodios), informe de visita con KPIs y gráficas, resumen automático, preguntas sobre los datos y ficha de 1 página en PDF.
+What each role does:
+- **Patient:** Morning (prediction in words, reasons and plan), Register (3 questions + symptoms, 24 h rule, monthly questionnaire), Patterns, My people (notes, messages, who you share with), Expenses (expense and invoice log with history, filters and totals).
+- **Family member:** tomorrow's prediction and how to help, alerts, notes that the patient shares and messages. Never sees symptoms or expenses.
+- **MS Unit:** patient traffic light, editable clinical record (MS type, EDSS, comorbidities, Barthel, HADS-D, episodes), visit report with KPIs and charts, automatic summary, questions about the data and a 1-page PDF record.
 

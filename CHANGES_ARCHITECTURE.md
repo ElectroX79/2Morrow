@@ -1,119 +1,136 @@
 # CHANGES_ARCHITECTURE.md
 
-Registro técnico de cambios respecto a `ARCHITECTURE.md` (que no se modifica). Orden cronológico.
+Technical log of changes relative to `ARCHITECTURE.md` (which is not modified). Chronological order.
 
 ---
 
-## 2026-12-12 · MVP Kairos (app completa: paciente, familiar y unidad de EM)
+## 2026-12-13 · Catalan UI and English code
 
-### 1. Esquema: tablas `Family-Patient`, `Ficha` y `Mensaje`
-**Módulo:** `database_scripts/migracion_kairos.sql` (nuevo) y `database_scripts/create_table.sql` (mismas sentencias añadidas al final).
+**Module:** all of `app/`, `prediction_models/`, `database_scripts/`, `README.md`, `ARCHITECTURE.md`, `prediction_models/EVENTS.md`.
 
-**Justificación técnica:** tres funciones no caben en `LogPatient.data`:
-- el vínculo paciente ↔ familiar, con permisos de qué se comparte (lo necesita RLS, no puede vivir dentro de un jsonb);
-- la ficha clínica, que **edita la unidad** y no el paciente (en `LogPatient` solo inserta el propio paciente);
-- los mensajes de familia y unidad al paciente (el emisor no es el dueño de la fila).
+**Technical justification:** unify the product language and the codebase language. Every user-visible text must be in Catalan, while identifiers, comments and docstrings must be in English so the code is consistent and maintainable. The persisted data contract must not change.
 
-**Detalle del cambio:**
-| Tabla | PK | Campos | RLS |
+**Change detail:**
+- **UI:** all labels, buttons, messages, alerts, PDFs, chart titles, axes and report phrases were translated to Catalan. Values written to Supabase keep their original contract (`role`, `event_type`, `data` keys, risk values, provinces, model features).
+- **Code:** functions, classes, methods, variables, constants and module names were translated to English.
+- **Module renames:** `kairos_flujos.py` → `kairos_flows.py`; `manana.py` → `morning.py`; `registrar.py` → `checkin.py`; `patrones.py` → `patterns.py`; `los_mios.py` → `my_people.py`; `gastos.py` → `expenses.py`; `perfil.py` → `profile.py`; `hoy.py` → `today.py`; `semaforo.py` → `traffic_light.py`; `ficha.py` → `clinical_record.py`; `visita.py` → `visit.py`; `graficas_visita.py` → `visit_charts.py`; `informe_pdf.py` → `report_pdf.py`; `kairos_pacientes.py` → `kairos_patients.py`.
+- **Contracts:** `GeneralManager*` → `PatientManager` / `DoctorManager` / `FamilyManager`; `ShellKairos` now uses `name`, `subtitle`, `sections`, `go_to()` and `refresh_current()`, with section keys `title`/`icon`/`icon_out`/`view`; the `kairos_data` and `kairos_service` APIs were renamed to English.
+- **Documentation:** `README.md`, `ARCHITECTURE.md`, `CHANGES_ARCHITECTURE.md`, `prediction_models/EVENTS.md` and SQL comments were translated to English. Module names in entries prior to this revision refer to the pre-rename paths.
+
+**Impact:** no table, column, `event_type`, CSV or model-artifact changes. System behavior is unchanged.
+
+---
+
+## 2026-12-12 · Kairos MVP (complete app: patient, family member and MS unit)
+
+### 1. Schema: `Family-Patient`, `Ficha` and `Mensaje` tables
+**Module:** `database_scripts/migracion_kairos.sql` (new) and `database_scripts/create_table.sql` (same statements appended at the end).
+
+**Technical justification:** three features do not fit in `LogPatient.data`:
+- the patient ↔ family member link, with permissions over what is shared (RLS needs it, it cannot live inside a jsonb);
+- the clinical record, which is **edited by the unit** and not by the patient (in `LogPatient` only the patient themself inserts);
+- messages from family and unit to the patient (the sender is not the owner of the row).
+
+**Change detail:**
+| Table | PK | Fields | RLS |
 | --- | --- | --- | --- |
-| `Family-Patient` | (`UUID_FAM`, `UUID_Patient`, `starttime`) | `relacion`, `comparte_prevision`, `comparte_notas`, `endtime` | El paciente gestiona sus vínculos; el familiar solo ve los suyos. |
-| `Ficha` | `UUID_Patient` | `data jsonb` (tipo_em, anio_dx, tratamiento, edss, comorbilidades, escalas [barthel, hads_d], episodios, notas), `updated_by`, `updated_at` | El médico con vínculo activo en `Doc-Patient` lee y escribe; el paciente solo lee la suya. |
-| `Mensaje` | `id` (identity) | `de`, `para`, `texto` (≤ 500), `creado`, `leido` | Cada uno lee los suyos; solo se puede escribir entre vínculos activos médico-paciente o familiar-paciente. |
+| `Family-Patient` | (`UUID_FAM`, `UUID_Patient`, `starttime`) | `relacion`, `comparte_prevision`, `comparte_notas`, `endtime` | The patient manages their links; the family member only sees their own. |
+| `Ficha` | `UUID_Patient` | `data jsonb` (tipo_em, anio_dx, tratamiento, edss, comorbilidades, escalas [barthel, hads_d], episodios, notas), `updated_by`, `updated_at` | The doctor with an active link in `Doc-Patient` reads and writes; the patient only reads their own. |
+| `Mensaje` | `id` (identity) | `de`, `para`, `texto` (≤ 500), `creado`, `leido` | Each person reads their own; writing is only allowed between active doctor-patient or family member-patient links. |
 
-Políticas nuevas sobre tablas existentes:
-- `Users`: el paciente ve perfiles con rol `Familiar` (para añadirlos por correo); el familiar ve a sus pacientes; el paciente ve a quien le escribe.
-- `LogPatient`: el familiar **solo** lee eventos `prevision` y `aviso` (si `comparte_prevision`) y `nota` con `data.compartir = true` (si `comparte_notas`). Nunca síntomas, gastos ni registros diarios.
+New policies on existing tables:
+- `Users`: the patient sees profiles with role `Familiar` (to add them by email); the family member sees their patients; the patient sees whoever writes to them.
+- `LogPatient`: the family member **only** reads `prevision` and `aviso` events (if `comparte_prevision`) and `nota` with `data.compartir = true` (if `comparte_notas`). Never symptoms, expenses or daily records.
 
-Todas con `GRANT ... TO authenticated`, `ENABLE ROW LEVEL SECURITY` y políticas ligadas a `auth.uid()`. La migración es idempotente y no borra datos.
+All of them with `GRANT ... TO authenticated`, `ENABLE ROW LEVEL SECURITY` and policies bound to `auth.uid()`. The migration is idempotent and does not delete data.
 
-### 2. Nuevos `event_type` en `LogPatient`
-**Módulo:** `app/kairos_flujos.py`, `app/kairos_data.py`, pantallas del paciente.
-**Justificación técnica:** el modelo híbrido permite nuevos eventos sin DDL. Detalle de cada `data` en `prediction_models/EVENTS.md`.
-- `perfil` (alta del paciente), `registro_diario` (ya existía), `prevision` (riesgo de mañana publicado para familia), `aviso` (síntomas > 24 h o urgencia),
+### 2. New `event_type` values in `LogPatient`
+**Module:** `app/kairos_flujos.py`, `app/kairos_data.py`, patient screens.
+**Technical justification:** the hybrid model allows new events without DDL. Details of each `data` in `prediction_models/EVENTS.md`.
+- `perfil` (patient signup), `registro_diario` (already existed), `prevision` (tomorrow's risk published for the family), `aviso` (symptoms > 24 h or urgency),
   `nota`, `cuestionario` (MFIS-5, EQ VAS), `gasto`, `impacto`, `dependencia`.
 
-### 3. Rol `Familiar` en la app
-**Módulo:** `app/familiar_page/` (nuevo), `app/app.py`, `app/login_page.py`.
-**Justificación técnica:** `Users.role` ya admitía `Familiar`, pero no había vista. Se enruta por rol como Doctor y Paciente.
-**Detalle:** `GeneralManagerFamiliar(page, db, perfil, on_logout)` con pestañas Mañana y Mensajes.
+### 3. `Familiar` role in the app
+**Module:** `app/familiar_page/` (new), `app/app.py`, `app/login_page.py`.
+**Technical justification:** `Users.role` already accepted `Familiar`, but there was no view. It is routed by role like Doctor and Patient.
+**Detail:** `GeneralManagerFamiliar(page, db, perfil, on_logout)` with Morning and Messages tabs.
 
-### 4. Sustitución de las vistas de ejemplo
-**Módulo:** `app/patient_page/`, `app/doctor_page/`.
-**Justificación técnica:** los `dashboard.py` de ejemplo se sustituyen por las pantallas del producto. Los `GeneralManager*` mantienen el contrato `(page, db, perfil, on_logout)`.
-**Detalle:**
-- Paciente: `onboarding.py`, `manana.py`, `registrar.py`, `patrones.py`, `los_mios.py`, `gastos.py`, `perfil.py`.
-- Unidad: `semaforo.py`, `ficha.py`, `visita.py` (+ `graficas_visita.py`, `informe_pdf.py`, `kairos_pacientes.py`). `predict_page_demo.py` se conserva como pestaña.
-- Estructura común: `app/shell_kairos.py` (cabecera + pestañas inferiores) y `app/theme_kairos.py` (naranja EM, texto grande).
+### 4. Replacement of the example views
+**Module:** `app/patient_page/`, `app/doctor_page/`.
+**Technical justification:** the example `dashboard.py` files are replaced by the product screens. The `GeneralManager*` keep the `(page, db, perfil, on_logout)` contract.
+**Detail:**
+- Patient: `onboarding.py`, `manana.py`, `registrar.py`, `patrones.py`, `los_mios.py`, `gastos.py`, `perfil.py`.
+- Unit: `semaforo.py`, `ficha.py`, `visita.py` (+ `graficas_visita.py`, `informe_pdf.py`, `kairos_pacientes.py`). `predict_page_demo.py` is kept as a tab.
+- Common structure: `app/shell_kairos.py` (header + bottom tabs) and `app/theme_kairos.py` (MS orange, large text).
 
-### 5. Capa de servicios de la app
-**Módulo:** `app/kairos_service.py`, `app/kairos_data.py`, `app/kairos_flujos.py`, `app/weather_service.py`.
-**Justificación técnica:** separar lógica de UI y mantener `prediction_models/` puro (sin Flet ni Supabase).
-**Detalle:** todas las llamadas de red y BD van en `try/except` y usan `DatabaseManager`. El tiempo viene de Open-Meteo por provincia (Barcelona, Girona, Lleida, Tarragona) con caché de 30 min.
+### 5. App services layer
+**Module:** `app/kairos_service.py`, `app/kairos_data.py`, `app/kairos_flujos.py`, `app/weather_service.py`.
+**Technical justification:** separate UI logic and keep `prediction_models/` pure (no Flet or Supabase).
+**Detail:** all network and DB calls go in `try/except` and use `DatabaseManager`. Weather comes from Open-Meteo by province (Barcelona, Girona, Lleida, Tarragona) with a 30 min cache.
 
-### 6. Modo demo sin cuenta
-**Módulo:** `app/demo_backend.py`, botones «Probar sin cuenta» en `login_page.py`.
-**Justificación técnica:** poder enseñar la app sin red ni Supabase.
-**Detalle:** `DemoDatabase(DatabaseManager)` con un cliente en memoria que imita el API de Supabase (`select/insert/upsert/update/delete/eq/in_/gte/order/limit`). Se siembra con 8 pacientes de `dataset_kairos.csv`. No escribe nada en Supabase.
+### 6. Demo mode without an account
+**Module:** `app/demo_backend.py`, «Try without an account» buttons in `login_page.py`.
+**Technical justification:** be able to show the app without network or Supabase.
+**Detail:** `DemoDatabase(DatabaseManager)` with an in-memory client that mimics the Supabase API (`select/insert/upsert/update/delete/eq/in_/gte/order/limit`). It is seeded with 8 patients from `dataset_kairos.csv`. It writes nothing to Supabase.
 
-### 7. Recursos generados
-**Módulo:** `app/assets/informes/` (servido por Flet con `assets_dir`). Los PDF de la ficha de 1 página se generan ahí y están en `.gitignore`.
+### 7. Generated resources
+**Module:** `app/assets/informes/` (served by Flet with `assets_dir`). The PDFs of the 1-page record are generated there and are in `.gitignore`.
 
-### 8. Dependencias
-`requirements.txt`: `scikit-learn==1.9.1` fijado (los `.pkl` del equipo se guardaron con esa versión), `matplotlib`, `pandas`, `joblib`.
-
----
-
-## 2026-12-13 · Revisión de `ARCHITECTURE.md` alineada con el MVP Kairos
-
-**Módulo:** `ARCHITECTURE.md` (documento maestro) y este log.
-
-**Justificación técnica:** el documento maestro describía el esqueleto inicial (`dashboard.py`, "6 vistas" por rol, payload de ejemplo `fc/spo2/temp` y un único modelo de brotes), mientras que el código desplegado ya contiene el MVP completo: tres roles, ocho tablas, nueve `event_type`, capa de servicios, modo demo y dos modelos ML. Mantener la especificación desactualizada contradecía la propia regla §6 (el documento debe reflejar el sistema). El propietario del repositorio autorizó la actualización.
-
-**Detalle del cambio:**
-- **§1 Topología:** se añade la capa analítica offline, la distinción entre modo real y modo demo, y el uso restringido de `SUPABASE_SERVICE_KEY` solo en importaciones offline.
-- **§2 Estructura:** se sustituye el árbol de ejemplo por el árbol real (`patient_page/`, `familiar_page/`, `doctor_page/`, `database_scripts/`, `datasets_void/`, `models_artifacts/`, `prediction_models/`).
-- **§3 Modelo de datos:** se incorporan `Family-Patient`, `Ficha` y `Mensaje` con sus claves y políticas RLS; se sustituye el payload `fc/spo2/temp` por el contrato real de `LogPatient.data` (tabla de `event_type`).
-- **§4 Contratos:** se actualizan las firmas de los tres `GeneralManager*`, `ShellKairos`, `DatabaseManager` y la capa `kairos_data`; se añade `kairos_service`/`predict_service` como servicios puros.
-- **§6 Gobernanza:** la regla de inmutabilidad absoluta se sustituye por un **modelo de revisiones versionadas**: todo cambio en `ARCHITECTURE.md` debe registrarse aquí y en el historial del §10. Se mantienen las exigencias de DDL idempotente, `GRANT`, RLS y políticas por rol.
-- **§7-§9 (nuevas):** se documentan los roles y pantallas, los flujos de datos (registro → aviso/previsión → familia; informe de visita) y la arquitectura de los dos modelos (`modelo_cansancio_manana.pkl` con `HistGradientBoostingRegressor` y `modelo_fatiga_em.pkl` con `RandomForestClassifier`). Se fija `scikit-learn==1.9.1` como versión de paridad.
-- **§10:** se añade el historial de revisiones del documento.
-
-**Impacto:** no hay cambios de código ni de base de datos; solo documentación. El comportamiento del sistema no se altera.
+### 8. Dependencies
+`requirements.txt`: `scikit-learn==1.9.1` pinned (the team's `.pkl` files were saved with that version), `matplotlib`, `pandas`, `joblib`.
 
 ---
 
-## 2026-12-13 · Inversión del vínculo paciente–unidad (el paciente añade al médico)
+## 2026-12-13 · Revision of `ARCHITECTURE.md` aligned with the Kairos MVP
 
-**Módulo:** `app/kairos_data.py`, `app/patient_page/perfil.py`, `app/doctor_page/semaforo.py`, `app/demo_backend.py`, `README.md` y `ARCHITECTURE.md`.
+**Module:** `ARCHITECTURE.md` (master document) and this log.
 
-**Justificación técnica:** el alta de pacientes la hacía la unidad desde el Semáforo (`vincular_paciente`), de modo que el médico buscaba al paciente por correo y tenía la iniciativa del vínculo. El producto debe ser el paciente quien decida a qué unidad comparte sus datos.
+**Technical justification:** the master document described the initial skeleton (`dashboard.py`, "6 views" per role, example payload `fc/spo2/temp` and a single flare model), whereas the deployed code already contains the complete MVP: three roles, eight tables, nine `event_type` values, services layer, demo mode and two ML models. Keeping the specification outdated contradicted rule §6 itself (the document must reflect the system). The repository owner authorized the update.
 
-**Detalle del cambio:**
-- `kairos_data.vincular_medico(db, uuid_pat, email)` sustituye a `vincular_paciente`: busca `Users` con rol `Doctor` e inserta `Doc-Patient` con el paciente autenticado.
-- `patient_page/perfil.py`: nueva tarjeta «Mi unidad de EM» con campo de correo y botón «Añadir a mi unidad».
-- `doctor_page/semaforo.py`: se elimina el alta por correo; se muestra el correo del profesional para que los pacientes lo añadan. Se mantiene la baja (`endtime`).
-- `demo_backend.py`: se añade un segundo profesional (`marc.soler@demo.kairos`) sin pacientes para probar el alta desde el perfil.
-- **Sin cambios de tablas ni de columnas.** Los vínculos existentes siguen siendo válidos y el modo demo funciona igual.
+**Change detail:**
+- **§1 Topology:** the offline analytics layer is added, the distinction between real mode and demo mode, and the restricted use of `SUPABASE_SERVICE_KEY` only in offline imports.
+- **§2 Structure:** the example tree is replaced by the real tree (`patient_page/`, `familiar_page/`, `doctor_page/`, `database_scripts/`, `datasets_void/`, `models_artifacts/`, `prediction_models/`).
+- **§3 Data model:** `Family-Patient`, `Ficha` and `Mensaje` are incorporated with their keys and RLS policies; the `fc/spo2/temp` payload is replaced by the real contract of `LogPatient.data` (`event_type` table).
+- **§4 Contracts:** the signatures of the three `GeneralManager*`, `ShellKairos`, `DatabaseManager` and the `kairos_data` layer are updated; `kairos_service`/`predict_service` are added as pure services.
+- **§6 Governance:** the absolute immutability rule is replaced by a **versioned revision model**: every change in `ARCHITECTURE.md` must be recorded here and in the history in §10. The requirements of idempotent DDL, `GRANT`, RLS and per-role policies are kept.
+- **§7-§9 (new):** the roles and screens, the data flows (record → alert/prediction → family; visit report) and the architecture of the two models (`modelo_cansancio_manana.pkl` with `HistGradientBoostingRegressor` and `modelo_fatiga_em.pkl` with `RandomForestClassifier`) are documented. `scikit-learn==1.9.1` is fixed as the parity version.
+- **§10:** the document revision history is added.
 
-**Pendiente en Supabase (no aplicado):** para que funcione contra la base real hay que añadir dos políticas RLS (no son cambios de tabla):
-- `Doc-Patient`: permitir `INSERT` cuando `auth.uid() = UUID_Patient` (y retirar la que exige `UUID_DOC`).
-- `Users`: permitir al paciente leer perfiles con `role = 'Doctor'` para poder buscarlos por correo antes de vincularse.
-Sin estas políticas, el modo demo funciona pero el modo real no encontrará al profesional ni podrá insertar el vínculo.
+**Impact:** there are no code or database changes; documentation only. System behavior is not altered.
 
 ---
 
-## 2026-12-13 · Gastos: libro e historial de facturas para el paciente
+## 2026-12-13 · Reversal of the patient–unit link (the patient adds the doctor)
 
-**Módulo:** `app/patient_page/gastos.py`, `app/demo_backend.py`, `prediction_models/EVENTS.md` y `ARCHITECTURE.md`.
+**Module:** `app/kairos_data.py`, `app/patient_page/perfil.py`, `app/doctor_page/semaforo.py`, `app/demo_backend.py`, `README.md` and `ARCHITECTURE.md`.
 
-**Justificación técnica:** la pestaña Gastos solo mostraba el total de los últimos 30 días y los últimos 5 movimientos, sin historial completo ni filtros. El paciente quedaba "ciego" sobre sus facturas y no podía revisar ni rastrear lo que había apuntado. Los datos ya caben en `LogPatient.data` (`jsonb`), así que no hace falta tocar el esquema.
+**Technical justification:** patient onboarding was done by the unit from the Traffic Light (`vincular_paciente`), so the doctor looked up the patient by email and had the initiative of the link. The product should let the patient decide which unit they share their data with.
 
-**Detalle del cambio:**
-- Vista reescrita como libro: total del periodo, cifras de este mes / últimos 30 días / total registrado, reparto por categoría y desglose con factura / sin justificante.
-- Filtros por periodo (este mes, últimos 90 días, todo) y por categoría.
-- Historial completo agrupado por mes con subtotal por mes; se muestran como máximo 200 movimientos para no cargar la UI.
-- Formulario ampliado: `concepto` (opcional), `fecha` editable (permite registrar facturas de días anteriores) y `factura` (bool). Se guardan dentro de `LogPatient.data` sin DDL.
-- Datos de demo enriquecidos con concepto y factura.
+**Change detail:**
+- `kairos_data.vincular_medico(db, uuid_pat, email)` replaces `vincular_paciente`: it looks up `Users` with role `Doctor` and inserts `Doc-Patient` with the authenticated patient.
+- `patient_page/perfil.py`: new «My MS unit» card with an email field and an «Add to my unit» button.
+- `doctor_page/semaforo.py`: onboarding by email is removed; the professional's email is shown so that patients can add it. Removal is kept (`endtime`).
+- `demo_backend.py`: a second professional (`marc.soler@demo.kairos`) is added without patients to test onboarding from the profile.
+- **No table or column changes.** Existing links remain valid and demo mode works the same.
 
-**Impacto:** sin cambios de tablas ni de RLS. `kpis.visit_kpis` sigue leyendo `fecha`, `categoria` e `importe_eur` e ignora las claves nuevas; los informes del médico no se alteran.
+**Pending in Supabase (not applied):** for it to work against the real database, two RLS policies must be added (they are not table changes):
+- `Doc-Patient`: allow `INSERT` when `auth.uid() = UUID_Patient` (and remove the one that requires `UUID_DOC`).
+- `Users`: allow the patient to read profiles with `role = 'Doctor'` so they can look them up by email before linking.
+Without these policies, demo mode works but real mode will not find the professional nor be able to insert the link.
+
+---
+
+## 2026-12-13 · Expenses: log and invoice history for the patient
+
+**Module:** `app/patient_page/gastos.py`, `app/demo_backend.py`, `prediction_models/EVENTS.md` and `ARCHITECTURE.md`.
+
+**Technical justification:** the Expenses tab only showed the total of the last 30 days and the last 5 movements, without a complete history or filters. The patient was left "blind" about their invoices and could not review or track what they had recorded. The data already fits in `LogPatient.data` (`jsonb`), so there is no need to touch the schema.
+
+**Change detail:**
+- View rewritten as a log: period total, figures for this month / last 30 days / total recorded, breakdown by category and split with invoice / without receipt.
+- Filters by period (this month, last 90 days, all) and by category.
+- Complete history grouped by month with a subtotal per month; at most 200 movements are shown so as not to overload the UI.
+- Extended form: `concepto` (optional), editable `fecha` (allows recording invoices from previous days) and `factura` (bool). They are stored inside `LogPatient.data` without DDL.
+- Demo data enriched with concept and invoice.
+
+**Impact:** no table or RLS changes. `kpis.visit_kpis` still reads `fecha`, `categoria` and `importe_eur` and ignores the new keys; the doctor's reports are not altered.

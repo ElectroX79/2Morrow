@@ -1,23 +1,19 @@
-"""
-Propósito: Servicio puro de inferencia clínica para predicción de riesgo de fatiga/pseudobrot en 7 días.
-Dependencias / Tablas: joblib, pandas. Consume registros estándar extraídos de LogPatient (sin acoplamiento a Supabase/Flet).
-Contrato de Entrada/Salida: predecir_desde_registros(registros: list[dict] | dict) -> dict
-"""
+"""Pure inference service: 7-day fatigue/pseudo-relapse risk."""
 
 from pathlib import Path
 import joblib
 import pandas as pd
 
-# Ruta robusta relativa a la raíz del repositorio
-_RUTA_PKL = Path(__file__).resolve().parent.parent / "models_artifacts" / "modelo_fatiga_em.pkl"
+# Robust path relative to the repository root
+_PKL_PATH = Path(__file__).resolve().parent.parent / "models_artifacts" / "modelo_fatiga_em.pkl"
 
-_PAQUETE = joblib.load(_RUTA_PKL)
-_MODELO = _PAQUETE["modelo"]
-_UMBRAL = _PAQUETE["umbral_optimo"]
-_COLUMNAS_ESPERADAS = _PAQUETE["columnas_features"]
-_NOMBRES_LEGIBLES = _PAQUETE["nombres_legibles"]
+_BUNDLE = joblib.load(_PKL_PATH)
+_MODEL = _BUNDLE["modelo"]
+_THRESHOLD = _BUNDLE["umbral_optimo"]
+_EXPECTED_COLUMNS = _BUNDLE["columnas_features"]
+_READABLE_NAMES = _BUNDLE["nombres_legibles"]
 
-_COLS_SINTOMAS = [
+_SYMPTOM_COLS = [
     "vision_borrosa",
     "dolor_ocular",
     "diplopia",
@@ -29,16 +25,16 @@ _COLS_SINTOMAS = [
 ]
 
 
-def _normalizar_registro(reg: dict, idx: int) -> dict:
+def _normalize_record(record: dict, index: int) -> dict:
     """
-    Aplana un registro (tanto si viene plano como si trae sub-diccionario 'data' de LogPatient)
-    aplicando lecturas defensivas (.get) con valores fisiológicos neutros por defecto.
+    Flattens a record (whether it comes flat or with a 'data' sub-dict from LogPatient)
+    using defensive reads (.get) with neutral physiological default values.
     """
-    payload = reg.get("data", reg) if isinstance(reg.get("data"), dict) else reg
+    payload = record.get("data", record) if isinstance(record.get("data"), dict) else record
 
-    fila = {
-        "paciente_id": str(reg.get("paciente_id") or reg.get("UUID") or "PAC_ANON"),
-        "dia": int(payload.get("dia", idx + 1)),
+    row = {
+        "paciente_id": str(record.get("paciente_id") or record.get("UUID") or "PAC_ANON"),
+        "dia": int(payload.get("dia", index + 1)),
         "estacion": str(payload.get("estacion", "Primavera")),
         "horas_sueno": float(payload.get("horas_sueno", 7.3)),
         "indice_sueno": float(payload.get("indice_sueno", 72.0)),
@@ -50,71 +46,70 @@ def _normalizar_registro(reg: dict, idx: int) -> dict:
         "sintomas_persisten_24h": int(bool(payload.get("sintomas_persisten_24h", 0))),
     }
 
-    for sintoma in _COLS_SINTOMAS:
-        fila[sintoma] = int(bool(payload.get(sintoma, 0)))
+    for symptom in _SYMPTOM_COLS:
+        row[symptom] = int(bool(payload.get(symptom, 0)))
 
-    return fila
+    return row
 
 
-def predecir_desde_registros(registros: list[dict] | dict) -> dict:
+def predict_from_records(records: list[dict] | dict) -> dict:
     """
-    Recibe el historial reciente de un paciente en formato list[dict] (o un único dict del día)
-    y retorna un diccionario JSON-serializable con la predicción y su explicación clínica.
+    Receives a patient's recent history as list[dict] (or a single day dict)
+    and returns a JSON-serializable dict with the prediction and its clinical explanation.
     """
-    if isinstance(registros, dict):
-        registros = [registros]
+    if isinstance(records, dict):
+        records = [records]
 
-    if not registros:
-        raise ValueError("Se requiere al menos un diccionario de registro diario para realizar la inferencia.")
+    if not records:
+        raise ValueError("At least one daily record dict is required to run inference.")
 
-    filas_limpias = [_normalizar_registro(r, i) for i, r in enumerate(registros)]
-    df = pd.DataFrame(filas_limpias).sort_values("dia").reset_index(drop=True)
+    clean_rows = [_normalize_record(r, i) for i, r in enumerate(records)]
+    df = pd.DataFrame(clean_rows).sort_values("dia").reset_index(drop=True)
 
-    # Ingeniería de características idéntica al entrenamiento
+    # Feature engineering identical to training
     for col in ["nivel_estres", "indice_sueno", "pasos_diarios", "temperatura_c"]:
         df[f"{col}_media_3d"] = df[col].rolling(3, min_periods=1).mean()
         df[f"{col}_diff_personal"] = df[col] - df[col].mean()
 
-    df["total_sintomas_hoy"] = df[_COLS_SINTOMAS].sum(axis=1)
+    df["total_sintomas_hoy"] = df[_SYMPTOM_COLS].sum(axis=1)
     df = pd.get_dummies(df, columns=["estacion"])
 
-    # Alinear columnas exactas con el modelo entrenado
-    X_inf = df.reindex(columns=_COLUMNAS_ESPERADAS, fill_value=0)
-    hoy_X = X_inf.iloc[[-1]]
-    hoy_raw = df.iloc[-1]
+    # Align exact columns with the trained model
+    X_inf = df.reindex(columns=_EXPECTED_COLUMNS, fill_value=0)
+    today_X = X_inf.iloc[[-1]]
+    today_raw = df.iloc[-1]
 
-    # Predicción probabilística
-    probabilidad = float(_MODELO.predict_proba(hoy_X)[0, 1])
-    alerta_activa = probabilidad >= _UMBRAL
+    probability = float(_MODEL.predict_proba(today_X)[0, 1])
+    alert_active = probability >= _THRESHOLD
 
-    # Explicabilidad local basada en importancia del árbol y magnitud activa
-    importancias = _MODELO.feature_importances_
-    contribuciones = {}
-    for idx, col in enumerate(_COLUMNAS_ESPERADAS):
-        val = float(hoy_X[col].values[0])
-        if col in _NOMBRES_LEGIBLES and val != 0:
-            contribuciones[col] = importancias[idx] * abs(val)
+    # Local explainability based on tree importance and active magnitude
+    importances = _MODEL.feature_importances_
+    contributions = {}
+    for index, col in enumerate(_EXPECTED_COLUMNS):
+        value = float(today_X[col].values[0])
+        if col in _READABLE_NAMES and value != 0:
+            contributions[col] = importances[index] * abs(value)
 
-    top_cols = sorted(contribuciones, key=contribuciones.get, reverse=True)[:3]
-    motivos = [_NOMBRES_LEGIBLES[c] for c in top_cols]
+    top_cols = sorted(contributions, key=contributions.get, reverse=True)[:3]
+    reasons = [_READABLE_NAMES[c] for c in top_cols]
 
-    # Salvaguarda clínica (>24h -> posible brote real)
-    posible_brote_real = bool(hoy_raw["sintomas_persisten_24h"] == 1)
+    # Clinical safeguard (>24h -> possible real relapse)
+    possible_real_relapse = bool(today_raw["sintomas_persisten_24h"] == 1)
 
-    if posible_brote_real:
-        recomendacion = "Tus síntomas persisten más de 24h. Contacta con tu equipo médico para valorar un posible brote."
-    elif alerta_activa:
-        recomendacion = "Riesgo elevado de fatiga/pseudobrot en los próximos días. Prioriza descanso, hidratación y ambientes frescos."
+    if possible_real_relapse:
+        recommendation = "Els teus símptomes persisteixen més de 24 h. Contacta amb el teu equip mèdic per valorar un possible brot."
+    elif alert_active:
+        recommendation = "Risc elevat de fatiga/pseudobrot en els pròxims dies. Prioritza el descans, la hidratació i ambients frescos."
     else:
-        recomendacion = "Parámetros estables dentro de tu línea base habitual."
+        recommendation = "Paràmetres estables dins de la teva línia base habitual."
 
     return {
-        "paciente_id": str(hoy_raw["paciente_id"]),
-        "dia": int(hoy_raw["dia"]),
-        "probabilidad_riesgo": round(probabilidad, 3),
-        "nivel_riesgo": "ALTO" if alerta_activa else ("MODERADO" if probabilidad >= 0.40 else "BAJO"),
-        "alerta_fatiga_pseudobrot": alerta_activa,
-        "motivos_principales": motivos,
-        "aviso_clinico_brote_real": posible_brote_real,
-        "recomendacion": recomendacion,
+        "paciente_id": str(today_raw["paciente_id"]),
+        "dia": int(today_raw["dia"]),
+        "probabilidad_riesgo": round(probability, 3),
+        "nivel_riesgo": "ALTO" if alert_active else ("MODERADO" if probability >= 0.40 else "BAJO"),
+        "alerta_fatiga_pseudobrot": alert_active,
+        "motivos_principales": reasons,
+        "aviso_clinico_brote_real": possible_real_relapse,
+        "recomendacion": recommendation,
     }

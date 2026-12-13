@@ -1,10 +1,4 @@
-"""
-Propósito: Gestor de navegación del rol Paciente. La primera vez muestra el alta (provincia, actividades, permisos);
-    después, las 5 pestañas de Kairos: Mañana, Registrar, Patrones, Los míos y Gastos, y el Perfil desde la cabecera.
-Dependencias / Tablas: flet, shell_kairos, kairos_data (LogPatient "perfil") y las vistas de patient_page.
-Contrato de Entrada/Salida: GeneralManagerPatient(page, db, perfil, on_logout=None) -> build() -> ft.Control
-    Las vistas reciben este objeto como `app` (page, db, perfil, nombre_corto, ir_a, mostrar_perfil, cerrar_perfil, editar_perfil).
-"""
+"""Navigation manager for the Patient role and its five tabs."""
 from __future__ import annotations
 
 from typing import Callable
@@ -12,59 +6,60 @@ from typing import Callable
 import flet as ft
 
 from data_base import DatabaseManager
-from kairos_data import perfil_paciente
-from patient_page.gastos import GastosPatient
-from patient_page.los_mios import LosMiosPatient
-from patient_page.manana import MananaPatient
+from kairos_data import patient_profile
+from patient_page.checkin import CheckInPatient
+from patient_page.expenses import ExpensesPatient
+from patient_page.morning import MorningPatient
+from patient_page.my_people import MyPeoplePatient
 from patient_page.onboarding import OnboardingPatient
-from patient_page.patrones import PatronesPatient
-from patient_page.perfil import PerfilPatient
-from patient_page.registrar import RegistrarPatient
+from patient_page.patterns import PatternsPatient
+from patient_page.profile import ProfilePatient
 from shell_kairos import ShellKairos
 
 
-class GeneralManagerPatient:
-    def __init__(self, page: ft.Page, db: DatabaseManager, perfil: dict, on_logout: Callable | None = None, vistas_extra: dict | None = None) -> None:
-        self.page, self.db, self.perfil, self.on_logout = page, db, perfil, on_logout
-        self.nombre_corto = (perfil.get("name") or "").split(" ")[0] or "de nuevo"
-        self.raiz = ft.Container(expand=True)
-        secciones = [
-            {"titulo": "Mañana", "icono": ft.Icons.WB_SUNNY_ROUNDED, "icono_out": ft.Icons.WB_SUNNY_OUTLINED, "vista": MananaPatient(self)},
-            {"titulo": "Registrar", "icono": ft.Icons.ADD_CIRCLE_ROUNDED, "icono_out": ft.Icons.ADD_CIRCLE_OUTLINE_ROUNDED, "vista": RegistrarPatient(self)},
-            {"titulo": "Patrones", "icono": ft.Icons.INSIGHTS_ROUNDED, "icono_out": ft.Icons.INSIGHTS_OUTLINED, "vista": PatronesPatient(self)},
-            {"titulo": "Los míos", "icono": ft.Icons.PEOPLE_ALT_ROUNDED, "icono_out": ft.Icons.PEOPLE_OUTLINE_ROUNDED, "vista": LosMiosPatient(self)},
-            {"titulo": "Gastos", "icono": ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, "icono_out": ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, "vista": GastosPatient(self)},
+class PatientManager:
+    def __init__(self, page: ft.Page, db: DatabaseManager, profile: dict, on_logout: Callable | None = None,
+                 extra_views: dict | None = None) -> None:
+        self.page, self.db, self.profile, self.on_logout = page, db, profile, on_logout
+        self.short_name = (profile.get("name") or "").split(" ")[0] or "de nou"
+        self.root = ft.Container(expand=True)
+        sections = [
+            {"title": "Demà", "icon": ft.Icons.WB_SUNNY_ROUNDED, "icon_out": ft.Icons.WB_SUNNY_OUTLINED, "view": MorningPatient(self)},
+            {"title": "Registre", "icon": ft.Icons.ADD_CIRCLE_ROUNDED, "icon_out": ft.Icons.ADD_CIRCLE_OUTLINE_ROUNDED, "view": CheckInPatient(self)},
+            {"title": "Patrons", "icon": ft.Icons.INSIGHTS_ROUNDED, "icon_out": ft.Icons.INSIGHTS_OUTLINED, "view": PatternsPatient(self)},
+            {"title": "Els meus", "icon": ft.Icons.PEOPLE_ALT_ROUNDED, "icon_out": ft.Icons.PEOPLE_OUTLINE_ROUNDED, "view": MyPeoplePatient(self)},
+            {"title": "Despeses", "icon": ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, "icon_out": ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, "view": ExpensesPatient(self)},
         ]
-        for nombre, vista in (vistas_extra or {}).items():  # contrato del ejemplo: inyectar vistas
-            for s in secciones:
-                if s["titulo"] == nombre:
-                    s["vista"] = vista
-        self.shell = ShellKairos(page, perfil.get("name", "Paciente"), "Paciente", secciones, on_logout,
+        for name, view in (extra_views or {}).items():  # sample contract: inject extra views
+            for s in sections:
+                if s["title"] == name:
+                    s["view"] = view
+        self.shell = ShellKairos(page, profile.get("name", "Pacient"), "Pacient", sections, on_logout,
                                  extra_header=[ft.IconButton(ft.Icons.ACCOUNT_CIRCLE_ROUNDED, icon_color="white", tooltip="Perfil",
-                                                             on_click=lambda e: self.mostrar_perfil())])
-        self.perfil_vista = PerfilPatient(self)
+                                                             on_click=lambda e: self.show_profile())])
+        self.profile_view = ProfilePatient(self)
 
-    # --- navegación usada por las vistas ---
-    def ir_a(self, titulo: str) -> None:
-        self.shell.ir_a(titulo)
+    # --- navigation used by the views ---
+    def go_to(self, title: str) -> None:
+        self.shell.go_to(title)
 
-    def mostrar_perfil(self) -> None:
-        self.shell.cuerpo.content = self.perfil_vista.build()
+    def show_profile(self) -> None:
+        self.shell.body.content = self.profile_view.build()
         self._update()
 
-    def cerrar_perfil(self) -> None:
-        self.shell.refrescar_actual()
+    def close_profile(self) -> None:
+        self.shell.refresh_current()
 
-    def editar_perfil(self) -> None:
-        previo = perfil_paciente(self.db, self.perfil.get("UUID", "")) or {}
-        self.shell.cuerpo.content = OnboardingPatient(self.page, self.db, self.perfil, self._tras_editar, previo).build()
+    def edit_profile(self) -> None:
+        previous = patient_profile(self.db, self.profile.get("UUID", "")) or {}
+        self.shell.body.content = OnboardingPatient(self.page, self.db, self.profile, self._after_edit, previous).build()
         self._update()
 
-    def _tras_editar(self) -> None:
-        self.mostrar_perfil()
+    def _after_edit(self) -> None:
+        self.show_profile()
 
-    def _tras_alta(self) -> None:
-        self.raiz.content = self.shell.build()
+    def _after_onboarding(self) -> None:
+        self.root.content = self.shell.build()
         self._update()
 
     def _update(self) -> None:
@@ -74,8 +69,8 @@ class GeneralManagerPatient:
             pass
 
     def build(self) -> ft.Control:
-        if perfil_paciente(self.db, self.perfil.get("UUID", "")) is None:
-            self.raiz.content = OnboardingPatient(self.page, self.db, self.perfil, self._tras_alta).build()
+        if patient_profile(self.db, self.profile.get("UUID", "")) is None:
+            self.root.content = OnboardingPatient(self.page, self.db, self.profile, self._after_onboarding).build()
         else:
-            self.raiz.content = self.shell.build()
-        return self.raiz
+            self.root.content = self.shell.build()
+        return self.root

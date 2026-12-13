@@ -1,0 +1,1308 @@
+From 70c0563f7689c2c1d343d757b22d316050ca3e8b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 08:36:15 +0000
+Subject: [PATCH] =?UTF-8?q?feat:=20check-in=20per=20veu=20en=20temps=20rea?=
+ =?UTF-8?q?l=20(Vosk,=20catal=C3=A0,=20sense=20API=20key)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Afegeix a Registrar una targeta 'Pulsa y habla' que transcriu en temps
+real amb Vosk (model català local), extreu cansament, son, estrès i
+símptomes amb regles, i deixa revisar i editar el text abans de confirmar.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014U93uftN2DwfHBUrsCmm2Y
+---
+ agents/__init__.py            |   6 +
+ agents/checkin.py             | 199 +++++++++++++++
+ agents/config.py              |  52 ++++
+ agents/llm.py                 |  81 +++++++
+ agents/store.py               | 155 ++++++++++++
+ agents/stt.py                 | 442 ++++++++++++++++++++++++++++++++++
+ app/patient_page/registrar.py |  13 +-
+ app/patient_page/voz.py       | 231 ++++++++++++++++++
+ models/.gitignore             |   3 +
+ requirements.txt              |   4 +
+ 10 files changed, 1185 insertions(+), 1 deletion(-)
+ create mode 100644 agents/__init__.py
+ create mode 100644 agents/checkin.py
+ create mode 100644 agents/config.py
+ create mode 100644 agents/llm.py
+ create mode 100644 agents/store.py
+ create mode 100644 agents/stt.py
+ create mode 100644 app/patient_page/voz.py
+ create mode 100644 models/.gitignore
+
+diff --git a/agents/__init__.py b/agents/__init__.py
+new file mode 100644
+index 0000000..41a21a8
+--- /dev/null
++++ b/agents/__init__.py
+@@ -0,0 +1,6 @@
++"""Agents de 2Morrow (Kairos).
++
++Tots els agents comparteixen la mateixa "fitxa" del pacient (profiles.py) i el
++mateix magatzem de dades (store.py). El cervell és Grok (API de xAI) i només
++s'executa al servidor/ordinador: el pacient no s'ha de descarregar res.
++"""
+diff --git a/agents/checkin.py b/agents/checkin.py
+new file mode 100644
+index 0000000..108613a
+--- /dev/null
++++ b/agents/checkin.py
+@@ -0,0 +1,199 @@
++"""Agent de check-in diari (< 30 s).
++
++Rep text (escrit o transcrit de veu), n'extreu camps estructurats i, després de
++la confirmació del pacient, els guarda. Una sola fila per pacient i dia.
++"""
++from __future__ import annotations
++
++import re
++from datetime import date
++
++from . import llm
++from .store import get_store
++
++SYMPTOMS = {
++    "formigueig": "Formigueig / adormiment",
++    "visio": "Problemes de visió",
++    "equilibri": "Equilibri / marejos",
++    "dolor": "Dolor",
++    "espasticitat": "Rigidesa / espasmes",
++    "bufeta": "Bufeta / urgència",
++    "cognitiu": "Boira mental / memòria",
++    "debilitat": "Debilitat a cames o braços",
++}
++
++FIELDS_DOC = """
++- fatiga: enter 0-10 (0 = gens, 10 = esgotament total)
++- animo: enter 1-5 (1 = molt malament, 5 = molt bé)
++- son_hores: nombre d'hores dormides (decimal)
++- simptomes: llista amb claus de {symptoms}
++- alcohol: enter, nombre de begudes alcohòliques ahir/avui
++- cafes: enter, nombre de cafès
++- apat_pesat: booleà
++- febre: booleà (febre o infecció)
++- nota: frase curta amb qualsevol altra cosa rellevant
++""".format(symptoms=", ".join(SYMPTOMS))
++
++EXTRACT_SYSTEM = (
++    "Ets l'assistent de seguiment d'esclerosi múltiple de 2Morrow. Extreu dades del "
++    "check-in diari que el pacient ha dit o escrit (pot ser en català o castellà). "
++    "Retorna NOMÉS un objecte JSON amb els camps que el text mencioni o impliqui "
++    "clarament; no t'inventis els que no surten. Camps:\n" + FIELDS_DOC +
++    "\nAfegeix també 'resum': una frase en català de com ho has entès."
++)
++
++
++def _clip(v, lo, hi):
++    try:
++        return max(lo, min(hi, type(lo)(v)))
++    except (TypeError, ValueError):
++        return None
++
++
++def clean_fields(raw: dict) -> dict:
++    out: dict = {}
++    if raw.get("fatiga") is not None:
++        out["fatiga"] = _clip(raw["fatiga"], 0, 10)
++    if raw.get("animo") is not None:
++        out["animo"] = _clip(raw["animo"], 1, 5)
++    if raw.get("son_hores") is not None:
++        out["son_hores"] = _clip(raw["son_hores"], 0.0, 16.0)
++    if raw.get("simptomes"):
++        out["simptomes"] = [s for s in raw["simptomes"] if s in SYMPTOMS]
++    for k in ("alcohol", "cafes"):
++        if raw.get(k) is not None:
++            out[k] = _clip(raw[k], 0, 20)
++    for k in ("apat_pesat", "febre"):
++        if raw.get(k) is not None:
++            out[k] = bool(raw[k])
++    if raw.get("nota"):
++        out["nota"] = str(raw["nota"])[:200]
++    return {k: v for k, v in out.items() if v is not None}
++
++
++# --- Extracció sense IA (mode demo offline) ----------------------------------
++_WORDS_FATIGUE = [
++    (r"esgotad|rebentad|destrossad|no puc m[eé]s|agotad", 9),
++    (r"molt cansad|molt cansat|fatal|muy cansad", 8),
++    (r"cansad|cansat", 6),
++    (r"una mica cansad|regular", 5),
++    (r"b[eé]|bien|amb energia|genial|perfect", 2),
++]
++_SYMPTOM_WORDS = {
++    "formigueig": r"formigu|hormigue|adormi",
++    "visio": r"visi[oó]|veig borr|vista",
++    "equilibri": r"equilibri|mare(g|j)|equilibrio",
++    "dolor": r"dolor|mal de",
++    "espasticitat": r"rigid|espasm|r[ií]gid",
++    "bufeta": r"bufeta|pip[ií]|orinar|urg[eè]nc",
++    "cognitiu": r"boira|mem[oò]ria|concentra|niebla",
++    "debilitat": r"debil|feblesa|cames fluixes|piernas",
++}
++_NUM = r"(\d+(?:[.,]\d+)?)"
++_NUM_WORDS = {"un": 1, "una": 1, "dos": 2, "dues": 2, "tres": 3, "quatre": 4, "cinc": 5, "sis": 6, "set": 7, "vuit": 8, "nou": 9, "deu": 10}
++
++
++def _num(s: str) -> float:
++    s = s.strip().lower()
++    return float(_NUM_WORDS.get(s, s.replace(",", ".")))
++
++
++def extract_rules(text: str) -> dict:
++    t = text.lower()
++    raw: dict = {}
++    m = re.search(r"fatiga[^0-9]{0,12}" + _NUM, t)
++    if m:
++        raw["fatiga"] = round(_num(m.group(1)))
++    else:
++        for pat, val in _WORDS_FATIGUE:
++            if re.search(pat, t):
++                raw["fatiga"] = val
++                break
++    nw = r"(\d+(?:[.,]\d+)?|" + "|".join(_NUM_WORDS) + r")"
++    m = re.search(nw + r"\s*h(?:ores|oras)?\b[^.]{0,20}?(dormi|dorm)", t) or re.search(r"(?:dormit|dormido|dormir)[^0-9]{0,15}" + nw, t)
++    if m:
++        raw["son_hores"] = _num(m.group(1))
++    elif re.search(r"dormit (fatal|malament|poc)|he dormido mal|no he dormit", t):
++        raw["son_hores"] = 4.5
++    m = re.search(nw + r"\s*caf", t)
++    if m:
++        raw["cafes"] = int(_num(m.group(1)))
++    m = re.search(nw + r"\s*(cervese|copes|copa|vins?|cubates?|begudes)", t)
++    if m:
++        raw["alcohol"] = int(_num(m.group(1)))
++    elif re.search(r"alcohol|cervesa|vi negre|vi blanc|una copa", t):
++        raw["alcohol"] = 1
++    if re.search(r"menjat molt|[aà]pat pesat|dinar cop|sopar cop|comilona", t):
++        raw["apat_pesat"] = True
++    if re.search(r"febre|fiebre|infecci", t):
++        raw["febre"] = True
++    sym = [k for k, pat in _SYMPTOM_WORDS.items() if re.search(pat, t)]
++    if sym:
++        raw["simptomes"] = sym
++    if re.search(r"trist|deprimid|baix d'[aà]nim|fatal", t):
++        raw["animo"] = 2
++    elif re.search(r"content|b[eé] d'[aà]nim|anim[aà]d|feli", t):
++        raw["animo"] = 4
++    return raw
++
++
++def extract_from_text(text: str) -> dict:
++    """Retorna {'camps': {...}, 'resum': str, 'font': 'grok'|'regles'}."""
++    if llm.available():
++        try:
++            raw = llm.complete_json(EXTRACT_SYSTEM, text)
++            return {"camps": clean_fields(raw), "resum": raw.get("resum", ""), "font": "grok"}
++        except Exception as e:  # xarxa, quota...: no aturem la demo
++            print(f"[checkin] Grok no disponible, uso regles: {e}")
++    camps = clean_fields(extract_rules(text))
++    return {"camps": camps, "resum": describe(camps), "font": "regles"}
++
++
++def describe(camps: dict) -> str:
++    parts = []
++    if "fatiga" in camps:
++        parts.append(f"fatiga {camps['fatiga']}/10")
++    if "animo" in camps:
++        parts.append(f"ànim {camps['animo']}/5")
++    if "son_hores" in camps:
++        parts.append(f"{camps['son_hores']:g} h de son")
++    if camps.get("simptomes"):
++        parts.append(", ".join(SYMPTOMS[s].lower() for s in camps["simptomes"]))
++    if camps.get("alcohol"):
++        parts.append(f"{camps['alcohol']} begudes amb alcohol")
++    if camps.get("cafes") is not None:
++        parts.append(f"{camps['cafes']} cafès")
++    if camps.get("apat_pesat"):
++        parts.append("àpat pesat")
++    if camps.get("febre"):
++        parts.append("febre")
++    return "He entès: " + "; ".join(parts) if parts else "No he pogut extreure dades; ho pots dir d'una altra manera?"
++
++
++# --- Persistència ---------------------------------------------------------------
++def save_checkin(patient_id: str, camps: dict, source: str = "app", day: date | None = None) -> dict:
++    day = day or date.today()
++    store = get_store()
++    existing = [r for r in store.list("checkins", patient_id=patient_id) if r.get("date") == day.isoformat()]
++    row = {"patient_id": patient_id, "date": day.isoformat(), "source": source, **camps}
++    if existing:
++        row["id"] = existing[0]["id"]
++        return store.upsert("checkins", {**existing[0], **row})
++    return store.add("checkins", row)
++
++
++def history(patient_id: str) -> list[dict]:
++    return sorted(get_store().list("checkins", patient_id=patient_id), key=lambda r: r["date"])
++
++
++def today_checkin(patient_id: str) -> dict | None:
++    today = date.today().isoformat()
++    return next((r for r in history(patient_id) if r["date"] == today), None)
++
++
++def adaptive_questions(top_factors: list[str]) -> list[str]:
++    """Preguntes del dia: sempre fatiga i ànim + les 2 variables que més pesen per a aquest pacient."""
++    base = ["fatiga", "animo"]
++    askable = {"son_hores", "alcohol", "cafes", "apat_pesat", "simptomes"}
++    extra = [f for f in top_factors if f in askable][:2]
++    return base + [f for f in extra if f not in base] or base + ["son_hores"]
+diff --git a/agents/config.py b/agents/config.py
+new file mode 100644
+index 0000000..453a077
+--- /dev/null
++++ b/agents/config.py
+@@ -0,0 +1,52 @@
++"""Configuració central: llegeix el fitxer .env un sol cop."""
++from __future__ import annotations
++
++import os
++from dataclasses import dataclass
++from pathlib import Path
++
++from dotenv import load_dotenv
++
++ROOT = Path(__file__).resolve().parent.parent
++load_dotenv(ROOT / ".env")
++
++
++def _bool(name: str, default: bool = False) -> bool:
++    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "si", "sí")
++
++
++@dataclass(frozen=True)
++class Settings:
++    # Grok (xAI)
++    xai_api_key: str = os.getenv("XAI_API_KEY", "")
++    xai_base_url: str = os.getenv("XAI_BASE_URL", "https://api.x.ai/v1")
++    xai_model: str = os.getenv("XAI_MODEL", "")  # buit = es tria automàticament
++    stt_model: str = os.getenv("XAI_STT_MODEL", "grok-voice-transcribe-2.0")
++    stt_language: str = os.getenv("STT_LANGUAGE", "")  # buit = autodetecció
++    # Veu: "vosk" = local, en català i sense clau (per defecte) · "grok" = API de xAI
++    stt_engine: str = os.getenv("STT_ENGINE", "vosk")
++    vosk_model_path: Path = Path(os.getenv("VOSK_MODEL_PATH", str(ROOT / "models" / "vosk-model-small-ca-0.4")))
++
++    # WhatsApp Cloud API (Meta)
++    wa_token: str = os.getenv("WHATSAPP_TOKEN", "")
++    wa_phone_number_id: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
++    wa_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "2morrow-verify")
++    wa_graph_version: str = os.getenv("WHATSAPP_GRAPH_VERSION", "v23.0")
++
++    # Dades
++    storage: str = os.getenv("STORAGE", "local")  # local | supabase
++    data_dir: Path = ROOT / "data"
++    default_lat: float = float(os.getenv("DEFAULT_LAT", "41.3874"))  # Barcelona
++    default_lon: float = float(os.getenv("DEFAULT_LON", "2.1686"))
++    offline: bool = _bool("OFFLINE", False)  # força el mode sense IA
++
++    @property
++    def llm_enabled(self) -> bool:
++        return bool(self.xai_api_key) and not self.offline
++
++    @property
++    def whatsapp_enabled(self) -> bool:
++        return bool(self.wa_token and self.wa_phone_number_id)
++
++
++settings = Settings()
+diff --git a/agents/llm.py b/agents/llm.py
+new file mode 100644
+index 0000000..7137950
+--- /dev/null
++++ b/agents/llm.py
+@@ -0,0 +1,81 @@
++"""Client de Grok (API de xAI, compatible amb el SDK d'OpenAI).
++
++La clau XAI_API_KEY només viu al .env de l'ordinador/servidor. Si no hi és,
++la resta d'agents funcionen en "mode sense IA" amb regles simples, perquè la
++demo no depengui de la xarxa.
++"""
++from __future__ import annotations
++
++import json
++import logging
++import re
++from functools import lru_cache
++from typing import Any
++
++from .config import settings
++
++log = logging.getLogger(__name__)
++
++
++class LLMUnavailable(RuntimeError):
++    pass
++
++
++@lru_cache(maxsize=1)
++def _client():
++    if not settings.llm_enabled:
++        raise LLMUnavailable("No hi ha XAI_API_KEY (o OFFLINE=1)")
++    from openai import OpenAI
++
++    return OpenAI(api_key=settings.xai_api_key, base_url=settings.xai_base_url, timeout=40)
++
++
++@lru_cache(maxsize=1)
++def model_name() -> str:
++    """Model de xat. Si XAI_MODEL és buit, en tria un de ràpid de /v1/models."""
++    if settings.xai_model:
++        return settings.xai_model
++    ids = [m.id for m in _client().models.list().data]
++    chat_ids = [i for i in ids if i.startswith("grok") and not any(x in i for x in ("image", "imagine", "vision", "stt", "tts", "voice", "embed"))]
++    for pref in ("fast-non-reasoning", "fast"):
++        for i in sorted(chat_ids, reverse=True):
++            if pref in i:
++                return i
++    if not chat_ids:
++        raise LLMUnavailable(f"No he trobat cap model de xat a la llista: {ids}")
++    return sorted(chat_ids, reverse=True)[0]
++
++
++def available() -> bool:
++    try:
++        _client()
++        return True
++    except LLMUnavailable:
++        return False
++
++
++def chat(messages: list[dict], tools: list[dict] | None = None, temperature: float = 0.4):
++    kwargs: dict[str, Any] = {"model": model_name(), "messages": messages, "temperature": temperature}
++    if tools:
++        kwargs["tools"] = tools
++        kwargs["tool_choice"] = "auto"
++    return _client().chat.completions.create(**kwargs).choices[0].message
++
++
++def complete_json(system: str, user: str) -> dict:
++    """Demana a Grok una resposta JSON i la retorna com a dict."""
++    resp = _client().chat.completions.create(
++        model=model_name(),
++        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
++        temperature=0,
++        response_format={"type": "json_object"},
++    )
++    return parse_json(resp.choices[0].message.content or "{}")
++
++
++def parse_json(text: str) -> dict:
++    try:
++        return json.loads(text)
++    except json.JSONDecodeError:
++        m = re.search(r"\{.*\}", text, re.S)
++        return json.loads(m.group(0)) if m else {}
+diff --git a/agents/store.py b/agents/store.py
+new file mode 100644
+index 0000000..a4f89e0
+--- /dev/null
++++ b/agents/store.py
+@@ -0,0 +1,155 @@
++"""Magatzem de dades.
++
++Per defecte guarda JSON a ./data (perfecte per a la demo, sense configurar res).
++Amb STORAGE=supabase fa servir les taules de supabase/schema.sql.
++Totes les files són diccionaris amb, com a mínim, `patient_id`.
++"""
++from __future__ import annotations
++
++import json
++import os
++import threading
++import uuid
++from datetime import datetime
++from pathlib import Path
++from typing import Any
++
++from .config import settings
++
++COLLECTIONS = (
++    "profiles",        # fitxa del pacient (1 fila per pacient)
++    "checkins",        # registre diari
++    "messages",        # converses (app / WhatsApp)
++    "expenses",        # costos ocults
++    "notifications",   # notificacions enviades (per no repetir)
++    "family_tasks",    # "com podeu ajudar" del cercle familiar
++    "pending",         # accions que esperen confirmació del pacient
++)
++
++
++def new_id() -> str:
++    return uuid.uuid4().hex[:12]
++
++
++def now_iso() -> str:
++    return datetime.now().isoformat(timespec="seconds")
++
++
++class LocalStore:
++    def __init__(self, folder: Path):
++        self.folder = folder
++        self.folder.mkdir(parents=True, exist_ok=True)
++        self._lock = threading.Lock()
++
++    def _path(self, collection: str) -> Path:
++        return self.folder / f"{collection}.json"
++
++    def _read(self, collection: str) -> list[dict]:
++        p = self._path(collection)
++        if not p.exists():
++            return []
++        with p.open(encoding="utf-8") as f:
++            return json.load(f)
++
++    def _write(self, collection: str, rows: list[dict]) -> None:
++        tmp = self._path(collection).with_suffix(".tmp")
++        with tmp.open("w", encoding="utf-8") as f:
++            json.dump(rows, f, ensure_ascii=False, indent=1)
++        os.replace(tmp, self._path(collection))
++
++    # --- API genèrica -------------------------------------------------
++    def list(self, collection: str, **filters: Any) -> list[dict]:
++        with self._lock:
++            rows = self._read(collection)
++        return [r for r in rows if all(r.get(k) == v for k, v in filters.items())]
++
++    def add(self, collection: str, row: dict) -> dict:
++        row = {"id": new_id(), "created_at": now_iso(), **row}
++        with self._lock:
++            rows = self._read(collection)
++            rows.append(row)
++            self._write(collection, rows)
++        return row
++
++    def upsert(self, collection: str, row: dict, key: str = "id") -> dict:
++        with self._lock:
++            rows = self._read(collection)
++            for i, r in enumerate(rows):
++                if r.get(key) == row.get(key):
++                    rows[i] = {**r, **row}
++                    self._write(collection, rows)
++                    return rows[i]
++            row = {"id": row.get("id") or new_id(), "created_at": now_iso(), **row}
++            rows.append(row)
++            self._write(collection, rows)
++            return row
++
++    def delete(self, collection: str, **filters: Any) -> int:
++        with self._lock:
++            rows = self._read(collection)
++            keep = [r for r in rows if not all(r.get(k) == v for k, v in filters.items())]
++            self._write(collection, keep)
++        return len(rows) - len(keep)
++
++
++class SupabaseStore:
++    """Mateixa API que LocalStore però contra Supabase.
++
++    Cada taula té les columnes `id`, `patient_id`, `created_at` i una columna
++    JSONB `data` amb la resta de camps (així no cal migrar l'esquema cada cop
++    que afegim un camp durant la hackató).
++    """
++
++    def __init__(self):
++        from supabase import create_client
++
++        url = os.getenv("SUPABASE_URL")
++        key = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_ANON_KEY")
++        if not url or not key:
++            raise RuntimeError("Falten SUPABASE_URL i SUPABASE_SERVICE_KEY/ANON_KEY al .env")
++        self.client = create_client(url, key)
++
++    @staticmethod
++    def _pack(row: dict) -> dict:
++        base = {k: row[k] for k in ("id", "patient_id", "created_at") if k in row}
++        base["data"] = {k: v for k, v in row.items() if k not in base}
++        return base
++
++    @staticmethod
++    def _unpack(rec: dict) -> dict:
++        return {**(rec.get("data") or {}), **{k: rec[k] for k in ("id", "patient_id", "created_at") if k in rec}}
++
++    def list(self, collection: str, **filters: Any) -> list[dict]:
++        q = self.client.table(collection).select("*")
++        for k, v in filters.items():
++            q = q.eq(k, v) if k in ("id", "patient_id") else q.eq(f"data->>{k}", str(v))
++        return [self._unpack(r) for r in q.order("created_at").execute().data]
++
++    def add(self, collection: str, row: dict) -> dict:
++        row = {"id": new_id(), "created_at": now_iso(), **row}
++        self.client.table(collection).insert(self._pack(row)).execute()
++        return row
++
++    def upsert(self, collection: str, row: dict, key: str = "id") -> dict:
++        existing = self.list(collection, **{key: row[key]}) if row.get(key) else []
++        if existing:
++            merged = {**existing[0], **row}
++            self.client.table(collection).update(self._pack(merged)).eq("id", merged["id"]).execute()
++            return merged
++        return self.add(collection, row)
++
++    def delete(self, collection: str, **filters: Any) -> int:
++        rows = self.list(collection, **filters)
++        for r in rows:
++            self.client.table(collection).delete().eq("id", r["id"]).execute()
++        return len(rows)
++
++
++_store = None
++
++
++def get_store():
++    global _store
++    if _store is None:
++        _store = SupabaseStore() if settings.storage == "supabase" else LocalStore(settings.data_dir)
++    return _store
+diff --git a/agents/stt.py b/agents/stt.py
+new file mode 100644
+index 0000000..06a0b01
+--- /dev/null
++++ b/agents/stt.py
+@@ -0,0 +1,442 @@
++"""Veu → text.
++
++- Transcripció: Grok Speech-to-Text (POST https://api.x.ai/v1/stt).
++  Accepta WAV, MP3, OGG/Opus (notes de veu de WhatsApp), M4A, WebM...
++- Gravació a l'ordinador (app Flet d'escriptori): `sounddevice`.
++  Al mòbil caldria el control `flet-audio-recorder` i `flet build`.
++
++Privacitat: després de transcriure, l'àudio s'esborra (només guardem el text).
++"""
++from __future__ import annotations
++
++import logging
++import threading
++import wave
++from pathlib import Path
++
++import httpx
++
++from .config import settings
++
++log = logging.getLogger(__name__)
++
++SAMPLE_RATE = 16000  # freqüència nativa del model
++
++
++class STTError(RuntimeError):
++    pass
++
++
++def transcribe(audio_path: str | Path, delete_after: bool = True) -> str:
++    """Transcriu un fitxer d'àudio amb Grok STT i retorna el text."""
++    path = Path(audio_path)
++    if not settings.xai_api_key:
++        raise STTError("Falta XAI_API_KEY per transcriure àudio")
++    data = {"model": settings.stt_model}
++    if settings.stt_language:
++        data["language"] = settings.stt_language
++    try:
++        with path.open("rb") as f:
++            # els camps d'opcions van abans; el fitxer, l'últim
++            r = httpx.post(
++                f"{settings.xai_base_url}/stt",
++                headers={"Authorization": f"Bearer {settings.xai_api_key}"},
++                data=data,
++                files={"file": (path.name, f)},
++                timeout=90,
++            )
++        if r.status_code >= 400:
++            raise STTError(f"STT {r.status_code}: {r.text[:300]}")
++        return (r.json().get("text") or "").strip()
++    finally:
++        if delete_after:
++            path.unlink(missing_ok=True)
++
++
++class Recorder:
++    """Gravadora simple per a escriptori (mantén premut / torna a prémer)."""
++
++    def __init__(self, max_seconds: int = 60):
++        self.max_seconds = max_seconds
++        self._frames: list = []
++        self._stream = None
++        self._lock = threading.Lock()
++
++    @staticmethod
++    def supported() -> bool:
++        try:
++            import sounddevice  # noqa: F401
++            return True
++        except Exception:  # PortAudio absent, etc.
++            return False
++
++    @property
++    def recording(self) -> bool:
++        return self._stream is not None
++
++    def start(self) -> None:
++        import sounddevice as sd
++
++        self._frames = []
++        max_frames = self.max_seconds * SAMPLE_RATE
++
++        def cb(indata, frames, time_info, status):  # noqa: ARG001
++            with self._lock:
++                if sum(len(x) for x in self._frames) < max_frames:
++                    self._frames.append(indata.copy())
++
++        self._stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", callback=cb)
++        self._stream.start()
++
++    def stop(self, out_path: str | Path) -> Path | None:
++        import numpy as np
++
++        if self._stream is None:
++            return None
++        self._stream.stop()
++        self._stream.close()
++        self._stream = None
++        with self._lock:
++            if not self._frames:
++                return None
++            audio = np.concatenate(self._frames)
++        out = Path(out_path)
++        out.parent.mkdir(parents=True, exist_ok=True)
++        with wave.open(str(out), "wb") as w:
++            w.setnchannels(1)
++            w.setsampwidth(2)
++            w.setframerate(SAMPLE_RATE)
++            w.writeframes(audio.tobytes())
++        return out
++
++
++class LiveTranscriber:
++    """Transcripció en temps real amb Grok STT per WebSocket (wss://api.x.ai/v1/stt).
++
++    Envia el micròfon en trames PCM16 mono de 16 kHz de 100 ms (3.200 bytes) i va
++    cridant `on_text(text)` amb el text provisional mentre la persona parla.
++    `on_level(0..1)` permet pintar un indicador de volum (per saber que el micro
++    capta so). Tot s'executa dins el bucle asyncio de l'app.
++    """
++
++    FRAME_SAMPLES = SAMPLE_RATE // 10  # 100 ms
++
++    def __init__(self, on_text, on_level=None, language: str | None = None):
++        self.on_text = on_text
++        self.on_level = on_level
++        self.language = language if language is not None else settings.stt_language
++        self.committed = ""
++        self.locked = ""
++        self.live = ""
++        self.error: str | None = None
++        self._ws = None
++        self._stream = None
++        self._queue = None
++        self._ready = None
++        self._tasks: list = []
++
++    @property
++    def text(self) -> str:
++        return (self.committed + self.locked + self.live).strip()
++
++    async def start(self) -> None:
++        import asyncio
++        from urllib.parse import urlencode
++
++        import sounddevice as sd
++        from websockets.asyncio.client import connect
++
++        if not settings.xai_api_key:
++            raise STTError("Falta XAI_API_KEY per transcriure en temps real")
++        params = {"model": settings.stt_model, "sample_rate": str(SAMPLE_RATE), "encoding": "pcm",
++                  "interim_results": "true"}
++        if self.language:
++            params["language"] = self.language
++        ws_base = settings.xai_base_url.replace("https://", "wss://").replace("http://", "ws://")
++        self._ws = await connect(f"{ws_base}/stt?{urlencode(params)}",
++                                 additional_headers={"Authorization": f"Bearer {settings.xai_api_key}"},
++                                 open_timeout=15)
++        loop = asyncio.get_running_loop()
++        self._queue = asyncio.Queue()
++        self._ready = asyncio.Event()
++
++        def cb(indata, frames, time_info, status):  # fil de PortAudio
++            data = bytes(indata)
++            loop.call_soon_threadsafe(self._queue.put_nowait, data)
++            if self.on_level:
++                import numpy as np
++
++                rms = float(np.sqrt(np.mean(np.frombuffer(data, dtype=np.int16).astype(np.float32) ** 2)))
++                loop.call_soon_threadsafe(self.on_level, min(1.0, rms / 6000))
++
++        self._stream = sd.RawInputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16",
++                                         blocksize=self.FRAME_SAMPLES, callback=cb)
++        self._stream.start()
++        self._tasks = [asyncio.create_task(self._reader()), asyncio.create_task(self._sender())]
++
++    async def _sender(self) -> None:
++        import json
++
++        await self._ready.wait()
++        while True:
++            chunk = await self._queue.get()
++            if chunk is None:
++                await self._ws.send(json.dumps({"type": "audio.done"}))
++                return
++            await self._ws.send(chunk)
++
++    async def _reader(self) -> None:
++        import json
++
++        try:
++            async for raw in self._ws:
++                ev = json.loads(raw)
++                kind = ev.get("type")
++                if kind == "transcript.created":
++                    self._ready.set()
++                elif kind == "transcript.partial":
++                    if ev.get("speech_final"):
++                        self.committed += ev.get("text", "") + " "
++                        self.locked = self.live = ""
++                    elif ev.get("is_final"):
++                        self.locked += ev.get("text", "") + " "
++                        self.live = ""
++                    else:
++                        self.live = ev.get("text", "")
++                    self.on_text(self.text)
++                elif kind == "transcript.done":
++                    if ev.get("text"):
++                        self.committed, self.locked, self.live = ev["text"], "", ""
++                    return
++                elif kind == "error":
++                    self.error = ev.get("message", "error de transcripció")
++                    self._ready.set()
++                    return
++        except Exception as e:  # connexió tancada
++            self.error = self.error or str(e)
++            self._ready.set()
++
++    async def stop(self, timeout: float = 8.0) -> str:
++        import asyncio
++
++        if self._stream is not None:
++            self._stream.stop()
++            self._stream.close()
++            self._stream = None
++        if self._queue is not None:
++            self._queue.put_nowait(None)
++        try:
++            await asyncio.wait_for(asyncio.gather(*self._tasks, return_exceptions=True), timeout)
++        except asyncio.TimeoutError:
++            pass
++        if self._ws is not None:
++            await self._ws.close()
++        if self.error and not self.text:
++            raise STTError(self.error)
++        return self.text
++
++
++def mic_level_probe(seconds: float = 0.5) -> float:
++    """Volum màxim (0..1) captat en mig segon: serveix per diagnosticar el micro."""
++    import numpy as np
++    import sounddevice as sd
++
++    rec = sd.rec(int(seconds * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="int16")
++    sd.wait()
++    return min(1.0, float(np.abs(rec).max()) / 32767)
++
++
++# --- Vosk: transcripció local, en català i sense API key ----------------------------
++VOSK_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ca-0.4.zip"
++
++
++def vosk_ready() -> bool:
++    return (settings.vosk_model_path / "am").exists() or (settings.vosk_model_path / "conf").exists()
++
++
++def download_vosk_model() -> Path:
++    """Baixa i descomprimeix el model català petit de Vosk (~40 MB) a ./models."""
++    import io
++    import zipfile
++
++    dest = settings.vosk_model_path
++    if vosk_ready():
++        return dest
++    dest.parent.mkdir(parents=True, exist_ok=True)
++    print(f"Baixant {VOSK_MODEL_URL} …")
++    r = httpx.get(VOSK_MODEL_URL, follow_redirects=True, timeout=300)
++    r.raise_for_status()
++    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
++        z.extractall(dest.parent)
++    if not vosk_ready():
++        raise STTError(f"El zip no conté el model esperat a {dest}")
++    print(f"Model llest a {dest}")
++    return dest
++
++
++_vosk_model = None
++
++
++def _get_vosk_model():
++    global _vosk_model
++    if _vosk_model is None:
++        import vosk
++
++        vosk.SetLogLevel(-1)
++        if not vosk_ready():
++            raise STTError("Falta el model de Vosk. Executa: python -m agents.stt --download")
++        _vosk_model = vosk.Model(str(settings.vosk_model_path))
++    return _vosk_model
++
++
++class VoskLiveTranscriber:
++    """Mateixa interfície que LiveTranscriber, però tot en local amb Vosk.
++
++    El micròfon va a una cua; un fil passa l'àudio a Vosk i va retornant el text
++    parcial (mentre parles) i el definitiu (quan fas una pausa).
++    """
++
++    FRAME_SAMPLES = SAMPLE_RATE // 10
++
++    def __init__(self, on_text, on_level=None):
++        self.on_text = on_text
++        self.on_level = on_level
++        self.committed = ""
++        self.live = ""
++        self.error: str | None = None
++        self._stream = None
++        self._queue = None
++        self._thread = None
++        self._loop = None
++
++    @property
++    def text(self) -> str:
++        return (self.committed + " " + self.live).strip()
++
++    def _emit(self, fn, *args):
++        if fn and self._loop:
++            self._loop.call_soon_threadsafe(fn, *args)
++
++    async def start(self) -> None:
++        import asyncio
++        import queue
++
++        import sounddevice as sd
++
++        model = await asyncio.to_thread(_get_vosk_model)  # el primer cop triga uns segons
++        self._loop = asyncio.get_running_loop()
++        self._queue = queue.Queue()
++        self._thread = threading.Thread(target=self._worker, args=(model,), daemon=True)
++        self._thread.start()
++
++        def cb(indata, frames, time_info, status):  # fil de PortAudio
++            data = bytes(indata)
++            self._queue.put(data)
++            if self.on_level:
++                import numpy as np
++
++                samples = np.frombuffer(data, dtype=np.int16).astype(np.float32)
++                self._emit(self.on_level, min(1.0, float(np.sqrt(np.mean(samples ** 2))) / 6000))
++
++        self._stream = sd.RawInputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16",
++                                         blocksize=self.FRAME_SAMPLES, callback=cb)
++        self._stream.start()
++
++    def _worker(self, model) -> None:
++        import json
++
++        import vosk
++
++        rec = vosk.KaldiRecognizer(model, SAMPLE_RATE)
++        try:
++            while True:
++                data = self._queue.get()
++                if data is None:
++                    final = json.loads(rec.FinalResult()).get("text", "")
++                    if final:
++                        self.committed = (self.committed + " " + final).strip()
++                    self.live = ""
++                    self._emit(self.on_text, self.text)
++                    return
++                if rec.AcceptWaveform(data):
++                    piece = json.loads(rec.Result()).get("text", "")
++                    if piece:
++                        self.committed = (self.committed + " " + piece).strip()
++                    self.live = ""
++                else:
++                    self.live = json.loads(rec.PartialResult()).get("partial", "")
++                self._emit(self.on_text, self.text)
++        except Exception as e:
++            self.error = str(e)
++
++    async def stop(self, timeout: float = 8.0) -> str:
++        import asyncio
++
++        if self._stream is not None:
++            self._stream.stop()
++            self._stream.close()
++            self._stream = None
++        if self._queue is not None:
++            self._queue.put(None)
++        if self._thread is not None:
++            await asyncio.to_thread(self._thread.join, timeout)
++        if self.error and not self.text:
++            raise STTError(self.error)
++        return self.text
++
++
++def transcribe_wav_local(path: str | Path, delete_after: bool = True) -> str:
++    """Transcriu un WAV (mono, 16 bits) amb Vosk. Per a OGG/MP3 cal la via de Grok o ffmpeg."""
++    import json
++
++    import vosk
++
++    p = Path(path)
++    try:
++        with wave.open(str(p), "rb") as w:
++            if w.getnchannels() != 1 or w.getsampwidth() != 2:
++                raise STTError("Vosk necessita un WAV mono de 16 bits")
++            rec = vosk.KaldiRecognizer(_get_vosk_model(), w.getframerate())
++            parts = []
++            while True:
++                data = w.readframes(4000)
++                if not data:
++                    break
++                if rec.AcceptWaveform(data):
++                    parts.append(json.loads(rec.Result()).get("text", ""))
++            parts.append(json.loads(rec.FinalResult()).get("text", ""))
++        return " ".join(x for x in parts if x).strip()
++    finally:
++        if delete_after:
++            p.unlink(missing_ok=True)
++
++
++def make_live_transcriber(on_text, on_level=None):
++    """Tria el motor: Vosk (local) per defecte; Grok si STT_ENGINE=grok i hi ha clau."""
++    if settings.stt_engine == "grok" and settings.xai_api_key:
++        return LiveTranscriber(on_text, on_level)
++    return VoskLiveTranscriber(on_text, on_level)
++
++
++def transcribe_file(path: str | Path) -> str:
++    """Fitxer d'àudio → text. WAV en local amb Vosk; altres formats amb Grok si hi ha clau."""
++    p = Path(path)
++    if p.suffix.lower() == ".wav" and vosk_ready() and settings.stt_engine != "grok":
++        return transcribe_wav_local(p)
++    if settings.xai_api_key:
++        return transcribe(p)
++    p.unlink(missing_ok=True)
++    raise STTError("Sense clau només puc transcriure fitxers .wav en local (o grava directament amb el micro).")
++
++
++if __name__ == "__main__":
++    import argparse
++
++    ap = argparse.ArgumentParser(description="Eines de veu de 2Morrow")
++    ap.add_argument("--download", action="store_true", help="baixa el model català de Vosk")
++    ap.add_argument("--mic", action="store_true", help="comprova si el micròfon capta so")
++    a = ap.parse_args()
++    if a.download:
++        download_vosk_model()
++    if a.mic:
++        print(f"Nivell màxim captat: {mic_level_probe(1.0):.2f} (si és ~0.00, el micro no capta so)")
+diff --git a/app/patient_page/registrar.py b/app/patient_page/registrar.py
+index af22dfa..5989d4e 100644
+--- a/app/patient_page/registrar.py
++++ b/app/patient_page/registrar.py
+@@ -22,6 +22,7 @@ import theme_kairos as K
+ from kairos_data import guardar_evento, leer_registros, perfil_paciente, ultimo_evento
+ from kairos_flujos import guardar_dia
+ from kairos_service import SINTOMAS, SINTOMAS_ES
++from patient_page.voz import VozCheckin
+ from weather_service import tmax_hoy_manana
+ 
+ PREGUNTAS = [
+@@ -44,8 +45,17 @@ class RegistrarPatient:
+     def __init__(self, app) -> None:
+         self.app = app
+         self.raiz = ft.Container(expand=True)
++        self.voz = VozCheckin(app.page, self._desde_voz)
+         self._reset()
+ 
++    def _desde_voz(self, campos: dict, _texto: str) -> None:
++        """La voz rellena las respuestas; saltamos a la primera pregunta que falte (o a síntomas para revisar)."""
++        self.sint |= set(campos.pop("sintomas", []))
++        self.resp.update(campos)
++        faltan = [i for i, p in enumerate(PREGUNTAS) if p[0] not in self.resp]
++        self.paso = faltan[0] if faltan else len(PREGUNTAS)
++        self._pintar()
++
+     def _reset(self) -> None:
+         self.paso, self.resp, self.sint, self.urg = 0, {}, set(), set()
+         self.resultado: dict | None = None
+@@ -108,7 +118,8 @@ class RegistrarPatient:
+         botones = [ft.Row([K.boton_grande(o, on_click=lambda e, v=v: self._responder(campo, v), seleccionado=self.resp.get(campo) == v)])
+                    for o, v in zip(opciones, valores)]
+         atras = [ft.TextButton("Atrás", icon=ft.Icons.ARROW_BACK_ROUNDED, on_click=lambda e: self._atras())] if self.paso else []
+-        return [self._progreso(), K.titulo(preg), *botones, *atras]
++        voz = [self.voz.build()] if self.paso == 0 else []
++        return [self._progreso(), *voz, K.titulo(preg), *botones, *atras]
+ 
+     def _atras(self) -> None:
+         self.paso = max(0, self.paso - 1)
+diff --git a/app/patient_page/voz.py b/app/patient_page/voz.py
+new file mode 100644
+index 0000000..3060e23
+--- /dev/null
++++ b/app/patient_page/voz.py
+@@ -0,0 +1,231 @@
++"""
++Propósito:
++    Check-in por voz para la pestaña "Registrar": transcripción en tiempo real (en catalán, en local con Vosk y sin API key)
++    y extracción de cansancio, sueño, estrés y síntomas para rellenar las preguntas del registro diario.
++    El audio no se guarda: solo pasa por memoria mientras se transcribe.
++
++Dependencias / Tablas:
++    flet, theme_kairos, agents.stt (Vosk + sounddevice), agents.checkin (extracción por reglas). No escribe en la BD:
++    devuelve los campos a RegistrarPatient, que los guarda con su flujo normal.
++
++Contrato de Entrada/Salida:
++    VozCheckin(page, on_result) -> build() -> ft.Control
++    on_result(campos: dict, texto: str)   campos ⊂ {cansancio, horas_sueno, nivel_estres, sintomas: list[str]}
++    (claves y valores de PREGUNTAS / SINTOMAS de registrar.py y prediction_models/fatigue_model.py)
++"""
++from __future__ import annotations
++
++import asyncio
++import re
++import sys
++from pathlib import Path
++from typing import Callable
++
++import flet as ft
++
++import theme_kairos as K
++
++ROOT = Path(__file__).resolve().parents[2]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++# Síntomas de agents.checkin -> síntomas del modelo de Kairos
++_MAPA_SINTOMAS = {"formigueig": "parestesias", "visio": "vision_borrosa", "equilibri": "mareo_inestabilidad",
++                  "bufeta": "problemas_vejiga", "cognitiu": "boira_mental", "debilitat": "debilidad_motora"}
++_EXTRA_SINTOMAS = {"diplopia": r"doble", "dolor_ocular": r"(mal|dolor)[^.]{0,12}(ull|ulls|ojo|ojos)"}
++_ESTRES = [(r"(molt|mucho|molt d'|bastant|super)\s*estr[eèé]s|estressad[ao] del tot|agobiad", 3),
++           (r"una mica d'estr|algo de estr|un poco de estr|estressad|estresad", 2),
++           (r"sense estr|sin estr|tranquil|relaxad|relajad", 0),
++           (r"estr[eèé]s", 2)]
++
++
++def _cubeta(valor: float, cortes: list[float], valores: list[float]) -> float:
++    for c, v in zip(cortes, valores):
++        if valor < c:
++            return v
++    return valores[-1]
++
++
++def extraer_campos(texto: str) -> dict:
++    """Texto libre (catalán o castellano) -> campos de las preguntas del registro."""
++    from agents import checkin
++
++    t = texto.lower()
++    camps = checkin.clean_fields(checkin.extract_rules(texto))
++    out: dict = {}
++    if "fatiga" in camps:
++        out["cansancio"] = _cubeta(camps["fatiga"], [4, 6, 9], [2, 4, 6, 9])
++    if "son_hores" in camps:
++        out["horas_sueno"] = _cubeta(camps["son_hores"], [5, 6, 7, 8], [4.5, 5.5, 6.5, 7.5, 8.5])
++    for patron, valor in _ESTRES:
++        if re.search(patron, t):
++            out["nivel_estres"] = valor
++            break
++    sint = {_MAPA_SINTOMAS[s] for s in camps.get("simptomes", []) if s in _MAPA_SINTOMAS}
++    sint |= {s for s, p in _EXTRA_SINTOMAS.items() if re.search(p, t)}
++    if sint:
++        out["sintomas"] = sorted(sint)
++    return out
++
++
++def describir(campos: dict) -> str:
++    partes = []
++    if "cansancio" in campos:
++        partes.append({2: "poco cansancio", 4: "algo de cansancio", 6: "bastante cansancio", 9: "muchísimo cansancio"}[campos["cansancio"]])
++    if "horas_sueno" in campos:
++        partes.append(f"unas {campos['horas_sueno']:g} h de sueño")
++    if "nivel_estres" in campos:
++        partes.append(["sin estrés", "estrés normal", "bastante estrés", "mucho estrés"][int(campos["nivel_estres"])])
++    if campos.get("sintomas"):
++        from kairos_service import SINTOMAS_ES
++        partes.append("síntomas: " + ", ".join(SINTOMAS_ES.get(s, s) for s in campos["sintomas"]))
++    return ", ".join(partes)
++
++
++class VozCheckin:
++    def __init__(self, page: ft.Page, on_result: Callable[[dict, str], None]) -> None:
++        self.page, self.on_result = page, on_result
++        self.live = None
++        self.boton = ft.FilledButton("Pulsa y habla", icon=ft.Icons.MIC_ROUNDED, on_click=self._toggle,
++                                     style=ft.ButtonStyle(bgcolor=K.NARANJA, color="white"), height=K.ALTO_BOTON)
++        self.nivel = ft.ProgressBar(value=0, visible=False, color=K.VERDE, bgcolor="#ECEAE6", height=8, border_radius=8)
++        self.texto_vivo = ft.Text("", size=K.TXT, italic=True, color=K.TINTA)
++        self.estado = ft.Text("", size=14, italic=True, color=K.GRIS)
++        # --- revisión: el paciente confirma o corrige lo transcrito antes de rellenar nada ---
++        self.editor = ft.TextField(label="Lo que he entendido (puedes corregirlo)", multiline=True, min_lines=2, max_lines=5,
++                                   text_size=K.TXT, bgcolor="white", border_color=K.NARANJA)
++        self.resumen = ft.Text("", size=16, weight=ft.FontWeight.W_500, color=K.TINTA)
++        self.revision = ft.Column([
++            self.editor, self.resumen,
++            ft.Row([ft.FilledButton("Confirmar", icon=ft.Icons.CHECK_ROUNDED, on_click=self._confirmar, height=K.ALTO_BOTON,
++                                    style=ft.ButtonStyle(bgcolor=K.VERDE, color="white")),
++                    ft.OutlinedButton("Volver a analizar", icon=ft.Icons.REFRESH_ROUNDED, on_click=self._reanalizar, height=K.ALTO_BOTON),
++                    ft.TextButton("Volver a grabar", icon=ft.Icons.MIC_ROUNDED, on_click=self._regrabar)],
++                   wrap=True, spacing=10, run_spacing=10),
++        ], spacing=10, visible=False)
++        self.campos: dict = {}
++        self._ocupado = False  # evita dobles clics mientras arranca o para el micro
++        self.card = K.tarjeta(K.seccion("Cuéntamelo con la voz (en catalán)"),
++                              K.texto("Ej.: «he dormit cinc hores, estic molt cansada i tinc formigueig»", 15, K.GRIS),
++                              ft.Row([self.boton]), self.nivel, self.texto_vivo, self.estado, self.revision, bg=K.NARANJA_CLARO)
++
++    # --- revisión ---
++    def _analizar(self) -> None:
++        self.campos = extraer_campos(self.editor.value or "")
++        self.resumen.value = ("He entendido: " + describir(dict(self.campos)) + ".") if self.campos \
++            else "No he sacado ningún dato. Corrige el texto o responde con los botones."
++
++    def _mostrar_revision(self, texto: str) -> None:
++        self.editor.value = texto
++        self._analizar()
++        self.texto_vivo.value = ""
++        self.estado.value = "Revisa el texto: si está bien, pulsa Confirmar; si no, corrígelo y pulsa Volver a analizar."
++        self.revision.visible = True
++        self._update()
++
++    def _reanalizar(self, e=None) -> None:
++        self._analizar()
++        self._update()
++
++    def _confirmar(self, e=None) -> None:
++        self._analizar()  # por si ha editado el texto sin volver a analizar
++        if not self.campos:
++            self._update()
++            return
++        campos, texto = dict(self.campos), self.editor.value or ""
++        self.revision.visible = False
++        self.estado.value = "Hecho: he rellenado las respuestas. Revisa y completa lo que falte."
++        self._update()
++        self.on_result(campos, texto)
++
++    async def _regrabar(self, e=None) -> None:
++        self.revision.visible = False
++        self.campos = {}
++        await self._toggle()
++
++    # --- refresco seguro desde los callbacks del micro ---
++    def _update(self) -> None:
++        try:
++            self.page.update()
++        except Exception:  # noqa: BLE001
++            pass
++
++    def _set_nivel(self, v: float) -> None:
++        self.nivel.value = v
++        self._update()
++
++    def _set_texto(self, t: str) -> None:
++        self.texto_vivo.value = t or "…"
++        self._update()
++
++    def _boton_reposo(self) -> None:
++        self.boton.content, self.boton.icon = "Pulsa y habla", ft.Icons.MIC_ROUNDED
++        self.boton.style = ft.ButtonStyle(bgcolor=K.NARANJA, color="white")
++        self.nivel.visible = False
++
++    async def _toggle(self, e=None) -> None:
++        if self._ocupado:
++            return
++        self._ocupado = True
++        try:
++            await self._toggle_inner()
++        finally:
++            self._ocupado = False
++
++    async def _toggle_inner(self) -> None:
++        from agents import stt
++
++        if self.live is None:
++            self.revision.visible = False
++            try:
++                import sounddevice  # noqa: F401
++            except Exception:  # noqa: BLE001
++                self.estado.value = "No encuentro el micrófono (falta sounddevice)."
++                self._update()
++                return
++            if not stt.vosk_ready():
++                self.estado.value = "Descargando el modelo de voz en catalán (~40 MB, solo la primera vez)…"
++                self._update()
++                try:
++                    await asyncio.to_thread(stt.download_vosk_model)
++                except Exception as ex:  # noqa: BLE001
++                    self.estado.value = f"No se ha podido descargar el modelo: {ex}"
++                    self._update()
++                    return
++            self.estado.value = "Preparando el micrófono…"
++            self._update()
++            live = stt.make_live_transcriber(on_text=self._set_texto, on_level=self._set_nivel)
++            try:
++                await live.start()
++            except Exception as ex:  # noqa: BLE001
++                self.estado.value = f"No he podido empezar a escuchar: {ex}"
++                self._update()
++                return
++            self.live = live
++            self.boton.content, self.boton.icon = "Escuchando… pulsa para acabar", ft.Icons.STOP_ROUNDED
++            self.boton.style = ft.ButtonStyle(bgcolor=K.ROJO, color="white")
++            self.nivel.visible = True
++            self.texto_vivo.value = "Habla ahora…"
++            self.estado.value = "Transcripción local con Vosk (catalán). El audio no se guarda."
++            self._update()
++            return
++
++        live, self.live = self.live, None
++        self._boton_reposo()
++        self.estado.value = "Acabando la transcripción…"
++        self._update()
++        try:
++            texto = await live.stop()
++        except Exception as ex:  # noqa: BLE001
++            self.estado.value = f"No se ha podido transcribir: {ex}"
++            self._update()
++            return
++        if not texto:
++            self._mostrar_revision("")
++            self.estado.value = "No he oído nada. Vuelve a grabar más cerca del micrófono, o escríbelo aquí y pulsa Volver a analizar."
++            self._update()
++            return
++        self._mostrar_revision(texto)
++
++    def build(self) -> ft.Control:
++        return self.card
+diff --git a/models/.gitignore b/models/.gitignore
+new file mode 100644
+index 0000000..5257a59
+--- /dev/null
++++ b/models/.gitignore
+@@ -0,0 +1,3 @@
++# models de veu baixats (no es pugen)
++*
++!.gitignore
+diff --git a/requirements.txt b/requirements.txt
+index 759070b..e8aa58d 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -27,3 +27,7 @@ streamlit-cookies-controller
+ 
+ pathlib
+ flet
++
++# veu: transcripció local en català (Vosk) sense API key
++sounddevice
++vosk
+-- 
+2.34.1
+

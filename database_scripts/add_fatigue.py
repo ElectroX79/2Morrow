@@ -1,25 +1,4 @@
-"""
-Propósito:
-    Coge el dataset sintético del equipo (dataset_sintetico_brotes_em.csv) y le añade SOLO lo que le falta
-    para el reto ("avisar del día malo de fatiga antes de que llegue"):
-        fecha              día real (para cruzar con el tiempo de Open-Meteo)
-        cansancio          0-10, lo que el paciente responde hoy (en la app con palabras: 4 niveles)
-        cansancio_manana   el cansancio del día siguiente (lo que predice el modelo)
-        dia_malo_manana    1 si cansancio_manana >= 7 (criterio del mentor)
-    No cambia ni quita ninguna columna del equipo.
-
-    Cómo se genera el cansancio (supuestos defendibles en el pitch):
-        cada paciente tiene su nivel base; dormir poco, estrés, "pasarse" de pasos el día antes,
-        calor (> 25 °C, más en sensibles: fenómeno de Uhthoff), subidas bruscas de temperatura,
-        niebla mental y síntomas que duran > 24 h lo suben; hay inercia de un día al siguiente.
-
-Dependencias / Tablas:
-    numpy, pandas. No toca Supabase (para subirlo: import_brotes_csv.py).
-
-Contrato de Entrada/Salida:
-    add_fatigue(df: pd.DataFrame, seed: int = 7) -> pd.DataFrame   mismas filas, 4 columnas más
-    CLI: python database_scripts/add_fatigue.py entrada.csv salida.csv
-"""
+"""Add the date, current fatigue and tomorrow's fatigue to the team dataset."""
 from __future__ import annotations
 
 import sys
@@ -35,45 +14,45 @@ BAD_DAY: float = 7.0
 
 def add_fatigue(df: pd.DataFrame, seed: int = 7) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
-    out = []
-    for pid, g in df.sort_values(["paciente_id", "dia"]).groupby("paciente_id", sort=False):
-        g = g.copy()
+    frames = []
+    for patient_id, group in df.sort_values(["paciente_id", "dia"]).groupby("paciente_id", sort=False):
+        group = group.copy()
         base = rng.uniform(2.0, 4.2)
-        heat = rng.uniform(0.15, 0.4) if rng.random() < 0.7 else rng.uniform(0, 0.05)  # ~70 % sensibles al calor
-        fat, prev = [], None
-        for r in g.itertuples():
-            if prev is None:
-                f = base + rng.normal(0, 0.8)
+        heat = rng.uniform(0.15, 0.4) if rng.random() < 0.7 else rng.uniform(0, 0.05)  # ~70% heat-sensitive
+        fatigue, prev_row = [], None
+        for row in group.itertuples():
+            if prev_row is None:
+                value = base + rng.normal(0, 0.8)
             else:
-                f = (base + 0.35 * (fat[-1] - base)
-                     + 0.55 * max(0.0, 7 - prev.horas_sueno)            # sueño de anoche (fila de ayer)
-                     + 0.45 * prev.nivel_estres                         # estrés de ayer (0-3)
-                     + 0.02 * max(0.0, prev.variacion_pasos_pct - 15)    # "pasarse" ayer
-                     + heat * max(0.0, r.temperatura_c - 25)             # calor de hoy
-                     + 0.15 * max(0.0, r.variacion_temperatura_c)        # subida brusca
-                     + 0.7 * r.boira_mental + 0.35 * sum(getattr(r, s) for s in OTHER_SYMPTOMS)
-                     + 1.2 * r.sintomas_persisten_24h
-                     + rng.normal(0, 0.6))
-            fat.append(float(np.clip(f, 0, 10)))
-            prev = r
-        g["cansancio"] = np.round(fat).astype(int)
-        g["cansancio_manana"] = g["cansancio"].shift(-1)
-        g["dia_malo_manana"] = (g["cansancio_manana"] >= BAD_DAY).astype("Int64").where(g["cansancio_manana"].notna())
-        g["fecha"] = [(pd.Timestamp(SEASON_START.get(s, "2026-01-01")) + pd.Timedelta(days=int(d) - 1)).strftime("%Y-%m-%d")
-                      for s, d in zip(g.estacion, g.dia)]
-        out.append(g)
-    res = pd.concat(out)
-    cols = ["paciente_id", "dia", "fecha"] + [c for c in df.columns if c not in ("paciente_id", "dia")] + ["cansancio", "cansancio_manana", "dia_malo_manana"]
-    return res[cols]
+                value = (base + 0.35 * (fatigue[-1] - base)
+                         + 0.55 * max(0.0, 7 - prev_row.horas_sueno)            # last night's sleep (yesterday's row)
+                         + 0.45 * prev_row.nivel_estres                         # yesterday's stress (0-3)
+                         + 0.02 * max(0.0, prev_row.variacion_pasos_pct - 15)    # overdoing it yesterday
+                         + heat * max(0.0, row.temperatura_c - 25)               # today's heat
+                         + 0.15 * max(0.0, row.variacion_temperatura_c)          # sudden rise
+                         + 0.7 * row.boira_mental + 0.35 * sum(getattr(row, s) for s in OTHER_SYMPTOMS)
+                         + 1.2 * row.sintomas_persisten_24h
+                         + rng.normal(0, 0.6))
+            fatigue.append(float(np.clip(value, 0, 10)))
+            prev_row = row
+        group["cansancio"] = np.round(fatigue).astype(int)
+        group["cansancio_manana"] = group["cansancio"].shift(-1)
+        group["dia_malo_manana"] = (group["cansancio_manana"] >= BAD_DAY).astype("Int64").where(group["cansancio_manana"].notna())
+        group["fecha"] = [(pd.Timestamp(SEASON_START.get(s, "2026-01-01")) + pd.Timedelta(days=int(d) - 1)).strftime("%Y-%m-%d")
+                          for s, d in zip(group.estacion, group.dia)]
+        frames.append(group)
+    result = pd.concat(frames)
+    columns = ["paciente_id", "dia", "fecha"] + [c for c in df.columns if c not in ("paciente_id", "dia")] + ["cansancio", "cansancio_manana", "dia_malo_manana"]
+    return result[columns]
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        raise SystemExit("Uso: python database_scripts/add_fatigue.py dataset_sintetico_brotes_em.csv dataset_kairos.csv")
+        raise SystemExit("Usage: python database_scripts/add_fatigue.py dataset_sintetico_brotes_em.csv dataset_kairos.csv")
     try:
-        src = pd.read_csv(sys.argv[1])
+        source = pd.read_csv(sys.argv[1])
     except (OSError, pd.errors.ParserError) as e:
-        raise SystemExit(f"No se pudo leer {sys.argv[1]}: {e}") from e
-    res = add_fatigue(src)
-    res.to_csv(sys.argv[2], index=False)
-    print(f"{len(res)} filas, {res.paciente_id.nunique()} pacientes; días malos mañana: {res.dia_malo_manana.mean():.1%}")
+        raise SystemExit(f"Could not read {sys.argv[1]}: {e}") from e
+    result = add_fatigue(source)
+    result.to_csv(sys.argv[2], index=False)
+    print(f"{len(result)} rows, {result.paciente_id.nunique()} patients; bad days tomorrow: {result.dia_malo_manana.mean():.1%}")

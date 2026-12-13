@@ -1,0 +1,33 @@
+# Datos y manipulación
+pandas
+openpyxl
+polars
+
+# ml, afegir si fa falta
+scikit-learn==1.9.1   # los .pkl de models_artifacts/ se entrenaron con esta versión
+lightgbm
+joblib
+
+# Visualización y web
+matplotlib
+plotly
+
+# Calidad de código (opcional para simular tipado estático)
+mypy
+
+
+#base de datos
+supabase
+python-dotenv
+
+
+#si toca
+streamlit
+streamlit-cookies-controller
+
+pathlib
+flet
+
+# veu: transcripció local en català (Vosk) sense API key
+sounddevice
+vosk

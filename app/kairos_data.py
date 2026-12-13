@@ -1,260 +1,239 @@
-"""
-Propósito:
-    Acceso a datos de Kairos reutilizando el DatabaseManager inyectado (Supabase real o DemoDatabase en memoria).
-    Es la única capa de las vistas que habla con las tablas; todo va en try/except y nunca rompe la UI.
-
-Dependencias / Tablas:
-    DatabaseManager. Lee/escribe "LogPatient" (event_type: registro_diario, perfil, prevision, aviso, nota, gasto,
-    impacto, dependencia, cuestionario; ver prediction_models/EVENTS.md), "Doc-Patient", "Users",
-    "Family-Patient", "Ficha" y "Mensaje" (tablas nuevas en database_scripts/create_table.sql).
-
-Contrato de Entrada/Salida (ante error de red/RLS devuelven [], None o False y lo imprimen):
-    leer_eventos(db, uuid, tipo) -> list[dict]                data + paciente_id + fecha (+ _dt), más antiguos primero
-    ultimo_evento(db, uuid, tipo) -> dict | None
-    guardar_evento(db, uuid, tipo, data, cuando=None) -> bool
-    leer_registros(db, uuid) -> list[dict]                    un registro por día (el último si hay varios)
-    perfil_paciente(db, uuid) -> dict | None
-    pacientes_del_medico / vincular_medico / desvincular_paciente
-    familiares_del_paciente / vincular_familiar / actualizar_familiar / pacientes_del_familiar
-    leer_ficha(db, uuid_pat) -> dict;  guardar_ficha(db, uuid_pat, data, uuid_doc) -> bool
-    mensajes(db, uuid) -> list[dict];  enviar_mensaje(db, de, para, texto) -> bool;  nombres(db, uuids) -> dict
-    cargar_ejemplo(db, uuid) -> int                           sube 90 días de ejemplo a la cuenta del paciente
-"""
+"""Kairos data-access layer (Supabase or DemoDatabase), tolerant to errors."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
 from data_base import DatabaseManager
 
-REGISTRO = "registro_diario"
+DAILY_RECORD = "registro_diario"
 
 
-def _ahora() -> datetime:
+def _now() -> datetime:
     return datetime.now().astimezone()
 
 
-def _plano(r: dict) -> dict:
-    return {**(r.get("data") or {}), "paciente_id": r["UUID"], "fecha": (r.get("data") or {}).get("fecha") or str(r["datetime"])[:10],
-            "_dt": str(r["datetime"])}
+def _flat(row: dict) -> dict:
+    return {**(row.get("data") or {}), "paciente_id": row["UUID"], "fecha": (row.get("data") or {}).get("fecha") or str(row["datetime"])[:10],
+            "_dt": str(row["datetime"])}
 
 
-# ---------------------------------------------------------------- eventos (LogPatient)
-def leer_eventos(db: DatabaseManager, uuid: str, tipo: str) -> list[dict]:
+# ---------------------------------------------------------------- events (LogPatient)
+def read_events(db: DatabaseManager, uuid: str, event_type: str) -> list[dict]:
     if not uuid:
         return []
     try:
-        res = db._client.table("LogPatient").select("*").eq("UUID", uuid).eq("event_type", tipo).order("datetime").execute()
-        return [_plano(r) for r in res.data]
+        res = db._client.table("LogPatient").select("*").eq("UUID", uuid).eq("event_type", event_type).order("datetime").execute()
+        return [_flat(row) for row in res.data]
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo LogPatient ({tipo}): {e}")
+        print(f"Error reading LogPatient ({event_type}): {e}")
         return []
 
 
-def ultimo_evento(db: DatabaseManager, uuid: str, tipo: str) -> dict | None:
+def last_event(db: DatabaseManager, uuid: str, event_type: str) -> dict | None:
     if not uuid:
         return None
     try:
-        res = (db._client.table("LogPatient").select("*").eq("UUID", uuid).eq("event_type", tipo)
+        res = (db._client.table("LogPatient").select("*").eq("UUID", uuid).eq("event_type", event_type)
                .order("datetime", desc=True).limit(1).execute())
-        return _plano(res.data[0]) if res.data else None
+        return _flat(res.data[0]) if res.data else None
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo LogPatient ({tipo}): {e}")
+        print(f"Error reading LogPatient ({event_type}): {e}")
         return None
 
 
-def guardar_evento(db: DatabaseManager, uuid: str, tipo: str, data: dict, cuando: datetime | None = None) -> bool:
-    """La PK es (UUID, datetime): se guarda con microsegundos para que dos eventos seguidos no choquen."""
+def save_event(db: DatabaseManager, uuid: str, event_type: str, data: dict, when: datetime | None = None) -> bool:
+    """The PK is (UUID, datetime): stored with microseconds so two consecutive events do not collide."""
     try:
-        fila = {"UUID": uuid, "datetime": (cuando or _ahora()).isoformat(timespec="microseconds"), "event_type": tipo, "data": data}
-        return bool(db.insert_rows_database("LogPatient", fila))
+        row = {"UUID": uuid, "datetime": (when or _now()).isoformat(timespec="microseconds"), "event_type": event_type, "data": data}
+        return bool(db.insert_rows_database("LogPatient", row))
     except Exception as e:  # noqa: BLE001
-        print(f"Error guardando LogPatient ({tipo}): {e}")
+        print(f"Error saving LogPatient ({event_type}): {e}")
         return False
 
 
-def leer_registros(db: DatabaseManager, uuid: str) -> list[dict]:
-    por_dia: dict[str, dict] = {}
-    for r in leer_eventos(db, uuid, REGISTRO):
-        por_dia[r["fecha"]] = r
-    return [por_dia[k] for k in sorted(por_dia)]
+def read_records(db: DatabaseManager, uuid: str) -> list[dict]:
+    by_day: dict[str, dict] = {}
+    for row in read_events(db, uuid, DAILY_RECORD):
+        by_day[row["fecha"]] = row
+    return [by_day[k] for k in sorted(by_day)]
 
 
-def perfil_paciente(db: DatabaseManager, uuid: str) -> dict | None:
-    return ultimo_evento(db, uuid, "perfil")
+def patient_profile(db: DatabaseManager, uuid: str) -> dict | None:
+    return last_event(db, uuid, "perfil")
 
 
-# ---------------------------------------------------------------- usuarios
-def nombres(db: DatabaseManager, uuids: list[str]) -> dict[str, dict]:
+# ---------------------------------------------------------------- users
+def names(db: DatabaseManager, uuids: list[str]) -> dict[str, dict]:
     if not uuids:
         return {}
     try:
         res = db._client.table("Users").select("UUID, name, email, role").in_("UUID", list(set(uuids))).execute()
         return {u["UUID"]: u for u in res.data}
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo Users: {e}")
+        print(f"Error reading Users: {e}")
         return {}
 
 
-def _usuario_por_email(db: DatabaseManager, email: str, rol: str) -> dict | None:
+def _user_by_email(db: DatabaseManager, email: str, role: str) -> dict | None:
     try:
-        res = db._client.table("Users").select("UUID, name, email, role").eq("email", email.strip().lower()).eq("role", rol).execute()
+        res = db._client.table("Users").select("UUID, name, email, role").eq("email", email.strip().lower()).eq("role", role).execute()
         return res.data[0] if res.data else None
     except Exception as e:  # noqa: BLE001
-        print(f"Error buscando usuario: {e}")
+        print(f"Error looking up user: {e}")
         return None
 
 
-# ---------------------------------------------------------------- médico <-> paciente
-def pacientes_del_medico(db: DatabaseManager, uuid_doc: str) -> list[dict]:
+# ---------------------------------------------------------------- doctor <-> patient
+def doctor_patients(db: DatabaseManager, doctor_id: str) -> list[dict]:
     try:
-        rel = db._client.table("Doc-Patient").select("*").eq("UUID_DOC", uuid_doc).is_("endtime", "null").execute()
-        ids = [r["UUID_Patient"] for r in rel.data]
-        return sorted(nombres(db, ids).values(), key=lambda u: u.get("name") or "")
+        rel = db._client.table("Doc-Patient").select("*").eq("UUID_DOC", doctor_id).is_("endtime", "null").execute()
+        ids = [row["UUID_Patient"] for row in rel.data]
+        return sorted(names(db, ids).values(), key=lambda u: u.get("name") or "")
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo pacientes del médico: {e}")
+        print(f"Error reading the doctor's patients: {e}")
         return []
 
 
-def vincular_medico(db: DatabaseManager, uuid_pat: str, email: str) -> tuple[bool, str]:
-    """El paciente añade a su profesional: busca el correo en Users (rol Doctor) y crea el vínculo.
+def link_doctor(db: DatabaseManager, patient_id: str, email: str) -> tuple[bool, str]:
+    """The patient adds their professional: looks up the email in Users (Doctor role) and creates the link.
 
-    En Supabase real requiere dos políticas RLS: INSERT en Doc-Patient para el paciente y SELECT
-    en Users para que pueda encontrar al profesional antes de vincularse (ver CHANGES_ARCHITECTURE.md).
+    In real Supabase this needs two RLS policies: INSERT on Doc-Patient for the patient and SELECT
+    on Users so they can find the professional before linking (see CHANGES_ARCHITECTURE.md).
     """
-    u = _usuario_por_email(db, email, "Doctor")
-    if not u:
-        return False, "No hay ningún profesional con ese correo. Comprueba que esté registrado como «Profesional de la unidad de EM»."
-    if any(m["UUID"] == u["UUID"] for m in unidad_del_paciente(db, uuid_pat)):
-        return False, f"{u['name']} ya está en tu unidad."
-    ok = bool(db.insert_rows_database("Doc-Patient", {"UUID_DOC": u["UUID"], "UUID_Patient": uuid_pat}))
-    return ok, (f"{u['name']} ya forma parte de tu unidad." if ok else "No se ha podido añadir. Inténtalo otra vez.")
+    user = _user_by_email(db, email, "Doctor")
+    if not user:
+        return False, "No hi ha cap professional amb aquest correu. Comprova que estigui registrat com a «Professional de la unitat d'EM»."
+    if any(m["UUID"] == user["UUID"] for m in patient_unit(db, patient_id)):
+        return False, f"{user['name']} ja és a la teva unitat."
+    ok = bool(db.insert_rows_database("Doc-Patient", {"UUID_DOC": user["UUID"], "UUID_Patient": patient_id}))
+    return ok, (f"{user['name']} ja forma part de la teva unitat." if ok else "No s'ha pogut afegir. Torna-ho a provar.")
 
 
-def desvincular_paciente(db: DatabaseManager, uuid_doc: str, uuid_pat: str) -> bool:
+def unlink_patient(db: DatabaseManager, doctor_id: str, patient_id: str) -> bool:
     try:
-        db._client.table("Doc-Patient").update({"endtime": _ahora().isoformat()}).eq("UUID_DOC", uuid_doc) \
-            .eq("UUID_Patient", uuid_pat).is_("endtime", "null").execute()
+        db._client.table("Doc-Patient").update({"endtime": _now().isoformat()}).eq("UUID_DOC", doctor_id) \
+            .eq("UUID_Patient", patient_id).is_("endtime", "null").execute()
         return True
     except Exception as e:  # noqa: BLE001
-        print(f"Error dando de baja: {e}")
+        print(f"Error unlinking patient: {e}")
         return False
 
 
-def unidad_del_paciente(db: DatabaseManager, uuid_pat: str) -> list[dict]:
+def patient_unit(db: DatabaseManager, patient_id: str) -> list[dict]:
     try:
-        rel = db._client.table("Doc-Patient").select("*").eq("UUID_Patient", uuid_pat).is_("endtime", "null").execute()
-        return list(nombres(db, [r["UUID_DOC"] for r in rel.data]).values())
+        rel = db._client.table("Doc-Patient").select("*").eq("UUID_Patient", patient_id).is_("endtime", "null").execute()
+        return list(names(db, [row["UUID_DOC"] for row in rel.data]).values())
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo la unidad: {e}")
+        print(f"Error reading the unit: {e}")
         return []
 
 
-# ---------------------------------------------------------------- familia <-> paciente
-def familiares_del_paciente(db: DatabaseManager, uuid_pat: str) -> list[dict]:
+# ---------------------------------------------------------------- family <-> patient
+def patient_family(db: DatabaseManager, patient_id: str) -> list[dict]:
     try:
-        rel = db._client.table("Family-Patient").select("*").eq("UUID_Patient", uuid_pat).is_("endtime", "null").execute()
-        info = nombres(db, [r["UUID_FAM"] for r in rel.data])
-        return [{**r, "name": info.get(r["UUID_FAM"], {}).get("name", "Familiar"), "email": info.get(r["UUID_FAM"], {}).get("email", "")}
-                for r in rel.data]
+        rel = db._client.table("Family-Patient").select("*").eq("UUID_Patient", patient_id).is_("endtime", "null").execute()
+        info = names(db, [row["UUID_FAM"] for row in rel.data])
+        return [{**row, "name": info.get(row["UUID_FAM"], {}).get("name", "Familiar"), "email": info.get(row["UUID_FAM"], {}).get("email", "")}
+                for row in rel.data]
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo familiares: {e}")
+        print(f"Error reading family members: {e}")
         return []
 
 
-def vincular_familiar(db: DatabaseManager, uuid_pat: str, email: str, relacion: str) -> tuple[bool, str]:
-    u = _usuario_por_email(db, email, "Familiar")
-    if not u:
-        return False, "No hay ninguna cuenta de familiar con ese correo. Pídele que se registre en Kairos como «Familiar»."
-    if any(f["UUID_FAM"] == u["UUID"] for f in familiares_del_paciente(db, uuid_pat)):
-        return False, f"{u['name']} ya está en tu lista."
-    ok = bool(db.insert_rows_database("Family-Patient", {"UUID_FAM": u["UUID"], "UUID_Patient": uuid_pat, "relacion": relacion,
+def link_family_member(db: DatabaseManager, patient_id: str, email: str, relationship: str) -> tuple[bool, str]:
+    user = _user_by_email(db, email, "Familiar")
+    if not user:
+        return False, "No hi ha cap compte de familiar amb aquest correu. Demana-li que es registri a Kairos com a «Familiar»."
+    if any(f["UUID_FAM"] == user["UUID"] for f in patient_family(db, patient_id)):
+        return False, f"{user['name']} ja és a la teva llista."
+    ok = bool(db.insert_rows_database("Family-Patient", {"UUID_FAM": user["UUID"], "UUID_Patient": patient_id, "relacion": relationship,
                                                          "comparte_prevision": True, "comparte_notas": True}))
-    return ok, (f"{u['name']} ya puede ver lo que compartes." if ok else "No se ha podido añadir.")
+    return ok, (f"{user['name']} ja pot veure el que comparteixes." if ok else "No s'ha pogut afegir.")
 
 
-def actualizar_familiar(db: DatabaseManager, uuid_pat: str, uuid_fam: str, cambios: dict) -> bool:
+def update_family_member(db: DatabaseManager, patient_id: str, family_id: str, changes: dict) -> bool:
     try:
-        db._client.table("Family-Patient").update(cambios).eq("UUID_Patient", uuid_pat).eq("UUID_FAM", uuid_fam) \
+        db._client.table("Family-Patient").update(changes).eq("UUID_Patient", patient_id).eq("UUID_FAM", family_id) \
             .is_("endtime", "null").execute()
         return True
     except Exception as e:  # noqa: BLE001
-        print(f"Error actualizando familiar: {e}")
+        print(f"Error updating family member: {e}")
         return False
 
 
-def pacientes_del_familiar(db: DatabaseManager, uuid_fam: str) -> list[dict]:
+def family_patients(db: DatabaseManager, family_id: str) -> list[dict]:
     try:
-        rel = db._client.table("Family-Patient").select("*").eq("UUID_FAM", uuid_fam).is_("endtime", "null").execute()
-        info = nombres(db, [r["UUID_Patient"] for r in rel.data])
-        return [{**r, "name": info.get(r["UUID_Patient"], {}).get("name", "Paciente")} for r in rel.data]
+        rel = db._client.table("Family-Patient").select("*").eq("UUID_FAM", family_id).is_("endtime", "null").execute()
+        info = names(db, [row["UUID_Patient"] for row in rel.data])
+        return [{**row, "name": info.get(row["UUID_Patient"], {}).get("name", "Pacient")} for row in rel.data]
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo pacientes del familiar: {e}")
+        print(f"Error reading the family member's patients: {e}")
         return []
 
 
-# ---------------------------------------------------------------- ficha clínica (la edita la unidad)
-def leer_ficha(db: DatabaseManager, uuid_pat: str) -> dict:
+# ---------------------------------------------------------------- clinical record (edited by the unit)
+def read_clinical_record(db: DatabaseManager, patient_id: str) -> dict:
     try:
-        res = db._client.table("Ficha").select("*").eq("UUID_Patient", uuid_pat).execute()
+        res = db._client.table("Ficha").select("*").eq("UUID_Patient", patient_id).execute()
         return (res.data[0].get("data") or {}) if res.data else {}
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo ficha: {e}")
+        print(f"Error reading clinical record: {e}")
         return {}
 
 
-def guardar_ficha(db: DatabaseManager, uuid_pat: str, data: dict, uuid_doc: str) -> bool:
+def save_clinical_record(db: DatabaseManager, patient_id: str, data: dict, doctor_id: str) -> bool:
     try:
-        db._client.table("Ficha").upsert({"UUID_Patient": uuid_pat, "data": data, "updated_by": uuid_doc,
-                                          "updated_at": _ahora().isoformat()}, on_conflict="UUID_Patient").execute()
+        db._client.table("Ficha").upsert({"UUID_Patient": patient_id, "data": data, "updated_by": doctor_id,
+                                          "updated_at": _now().isoformat()}, on_conflict="UUID_Patient").execute()
         return True
     except Exception as e:  # noqa: BLE001
-        print(f"Error guardando ficha: {e}")
+        print(f"Error saving clinical record: {e}")
         return False
 
 
-# ---------------------------------------------------------------- mensajes
-def mensajes(db: DatabaseManager, uuid: str) -> list[dict]:
+# ---------------------------------------------------------------- messages
+def messages(db: DatabaseManager, uuid: str) -> list[dict]:
     try:
-        a = db._client.table("Mensaje").select("*").eq("para", uuid).execute().data
-        b = db._client.table("Mensaje").select("*").eq("de", uuid).execute().data
-        return sorted({m["id"]: m for m in a + b}.values(), key=lambda m: m.get("creado") or "")
+        received = db._client.table("Mensaje").select("*").eq("para", uuid).execute().data
+        sent = db._client.table("Mensaje").select("*").eq("de", uuid).execute().data
+        return sorted({m["id"]: m for m in received + sent}.values(), key=lambda m: m.get("creado") or "")
     except Exception as e:  # noqa: BLE001
-        print(f"Error leyendo mensajes: {e}")
+        print(f"Error reading messages: {e}")
         return []
 
 
-def enviar_mensaje(db: DatabaseManager, de: str, para: str, texto: str) -> bool:
-    if not texto.strip():
+def send_message(db: DatabaseManager, sender_id: str, recipient_id: str, text: str) -> bool:
+    if not text.strip():
         return False
-    return bool(db.insert_rows_database("Mensaje", {"de": de, "para": para, "texto": texto.strip()[:500]}))
+    return bool(db.insert_rows_database("Mensaje", {"de": sender_id, "para": recipient_id, "texto": text.strip()[:500]}))
 
 
-# ---------------------------------------------------------------- historial de ejemplo
-def cargar_ejemplo(db: DatabaseManager, uuid: str, paciente_demo: str = "PAC_006") -> int:
-    """Sube 90 días del dataset a la cuenta del propio paciente (la RLS lo permite: inserta sus filas)."""
-    from kairos_service import filas_demo
-    ya = {r["fecha"] for r in leer_registros(db, uuid)}
-    filas = [f for f in filas_demo(paciente_demo) if f["fecha"] not in ya]
-    tz = _ahora().tzinfo
-    lote = [{"UUID": uuid, "datetime": datetime.fromisoformat(f["fecha"]).replace(hour=20, tzinfo=tz).isoformat(),
-             "event_type": REGISTRO, "data": {k: v for k, v in f.items() if k != "paciente_id"}} for f in filas]
+# ---------------------------------------------------------------- sample history
+def load_sample(db: DatabaseManager, uuid: str, demo_patient: str = "PAC_006") -> int:
+    """Uploads 90 days of the dataset to the patient's own account (RLS allows it: it inserts their rows)."""
+    from kairos_service import demo_rows
+    existing = {row["fecha"] for row in read_records(db, uuid)}
+    rows = [row for row in demo_rows(demo_patient) if row["fecha"] not in existing]
+    tz = _now().tzinfo
+    batch = [{"UUID": uuid, "datetime": datetime.fromisoformat(row["fecha"]).replace(hour=20, tzinfo=tz).isoformat(),
+              "event_type": DAILY_RECORD, "data": {k: v for k, v in row.items() if k != "paciente_id"}} for row in rows]
     try:
-        for i in range(0, len(lote), 50):
-            db.insert_rows_database("LogPatient", lote[i:i + 50])
-        return len(lote)
+        for i in range(0, len(batch), 50):
+            db.insert_rows_database("LogPatient", batch[i:i + 50])
+        return len(batch)
     except Exception as e:  # noqa: BLE001
-        print(f"Error cargando ejemplo: {e}")
+        print(f"Error loading sample: {e}")
         return 0
 
 
-def hace(dt_iso: str) -> str:
-    """'hace 3 h', 'ayer'... para mostrar cuándo llegó algo."""
+def time_ago(dt_iso: str) -> str:
+    """'fa 3 h', 'ahir'... to show when something arrived."""
     try:
-        d = _ahora() - datetime.fromisoformat(dt_iso)
+        delta = _now() - datetime.fromisoformat(dt_iso)
     except ValueError:
         return ""
-    if d < timedelta(hours=1):
-        return f"hace {max(1, int(d.total_seconds() // 60))} min"
-    if d < timedelta(days=1):
-        return f"hace {int(d.total_seconds() // 3600)} h"
-    return "ayer" if d < timedelta(days=2) else f"hace {d.days} días"
+    if delta < timedelta(hours=1):
+        return f"fa {max(1, int(delta.total_seconds() // 60))} min"
+    if delta < timedelta(days=1):
+        return f"fa {int(delta.total_seconds() // 3600)} h"
+    return "ahir" if delta < timedelta(days=2) else f"fa {delta.days} dies"

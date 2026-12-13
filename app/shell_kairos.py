@@ -1,12 +1,4 @@
-"""
-Propósito: Marco común de navegación de Kairos (cabecera naranja + vista + barra de pestañas inferior) para los tres roles.
-    Sustituye al patrón de GeneralManager del ejemplo conservando su contrato (secciones con .build()).
-Dependencias / Tablas: flet, theme_kairos. No accede a datos.
-Contrato de Entrada/Salida:
-    ShellKairos(page, nombre: str, subtitulo: str, secciones: list[dict], on_logout: Callable | None, extra_header: list | None)
-        secciones = [{"titulo", "icono", "icono_out", "vista"}] ; vista = objeto con build() -> ft.Control
-    .build() -> ft.Container ;  .ir_a(titulo: str) cambia de pestaña ;  .refrescar_actual() vuelve a construir la vista
-"""
+"""Shared navigation frame: header, view and tab bar."""
 from __future__ import annotations
 
 from typing import Callable
@@ -17,63 +9,63 @@ import theme_kairos as K
 
 
 class ShellKairos:
-    def __init__(self, page: ft.Page, nombre: str, subtitulo: str, secciones: list[dict],
+    def __init__(self, page: ft.Page, name: str, subtitle: str, sections: list[dict],
                  on_logout: Callable | None = None, extra_header: list[ft.Control] | None = None) -> None:
-        self.page, self.secciones, self.on_logout = page, secciones, on_logout
-        self.indice = 0
-        self.cuerpo = ft.Container(expand=True)
-        self.barra = ft.Row(alignment=ft.MainAxisAlignment.SPACE_AROUND, scroll=ft.ScrollMode.AUTO)
-        acciones = list(extra_header or [])
+        self.page, self.sections, self.on_logout = page, sections, on_logout
+        self.index = 0
+        self.body = ft.Container(expand=True)
+        self.bar = ft.Row(alignment=ft.MainAxisAlignment.SPACE_AROUND, scroll=ft.ScrollMode.AUTO)
+        actions = list(extra_header or [])
         if on_logout:
-            acciones.append(ft.IconButton(ft.Icons.LOGOUT_ROUNDED, icon_color="white", tooltip="Cerrar sesión", on_click=lambda e: on_logout()))
-        self.cabecera = ft.Container(
-            bgcolor=K.NARANJA, padding=ft.Padding.symmetric(horizontal=18, vertical=10),
+            actions.append(ft.IconButton(ft.Icons.LOGOUT_ROUNDED, icon_color="white", tooltip="Tanca la sessió", on_click=lambda e: on_logout()))
+        self.header = ft.Container(
+            bgcolor=K.ORANGE, padding=ft.Padding.symmetric(horizontal=18, vertical=10),
             content=ft.Row([ft.Row([ft.Icon(ft.Icons.WB_TWILIGHT_ROUNDED, color="white", size=28),
                                     ft.Column([ft.Text("Kairos", size=20, weight=ft.FontWeight.BOLD, color="white"),
-                                               ft.Text(f"{nombre} · {subtitulo}", size=13, color="white")], spacing=0, tight=True)], spacing=10),
-                            ft.Row(acciones, spacing=0)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN))
-        self._pintar()
+                                               ft.Text(f"{name} · {subtitle}", size=13, color="white")], spacing=0, tight=True)], spacing=10),
+                            ft.Row(actions, spacing=0)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN))
+        self._render()
 
-    def ir_a(self, titulo: str) -> None:
-        idx = next((i for i, s in enumerate(self.secciones) if s["titulo"] == titulo), None)
-        if idx is not None:
-            self._cambiar(idx, forzar=True)
+    def go_to(self, section_title: str) -> None:
+        index = next((i for i, s in enumerate(self.sections) if s["title"] == section_title), None)
+        if index is not None:
+            self._switch_to(index, force=True)
 
-    def refrescar_actual(self) -> None:
-        self._cambiar(self.indice, forzar=True)
+    def refresh_current(self) -> None:
+        self._switch_to(self.index, force=True)
 
-    def _cambiar(self, idx: int, forzar: bool = False) -> None:
-        if idx == self.indice and not forzar:
+    def _switch_to(self, index: int, force: bool = False) -> None:
+        if index == self.index and not force:
             return
-        self.indice = idx
-        self._pintar()
+        self.index = index
+        self._render()
         try:
             self.page.update()
-        except Exception:  # noqa: BLE001 - página aún no montada
+        except Exception:  # noqa: BLE001 - page not mounted yet
             pass
 
-    def _contenido(self, sec: dict) -> ft.Control:
+    def _content(self, section: dict) -> ft.Control:
         try:
-            return sec["vista"].build()
-        except Exception as e:  # noqa: BLE001 - una vista rota no debe tumbar la app
-            print(f"Error construyendo {sec['titulo']}: {e}")
-            return K.pantalla(K.titulo(sec["titulo"]), K.texto(f"No se ha podido cargar esta sección: {e}", color=K.ROJO))
+            return section["view"].build()
+        except Exception as e:  # noqa: BLE001 - a broken view must not take down the app
+            print(f"Error building {section['title']}: {e}")
+            return K.screen(K.title(section["title"]), K.text(f"No s'ha pogut carregar aquesta secció: {e}", color=K.RED))
 
-    def _pintar(self) -> None:
-        self.cuerpo.content = self._contenido(self.secciones[self.indice])
-        self.barra.controls = []
-        for i, s in enumerate(self.secciones):
-            activo = i == self.indice
-            col = K.NARANJA_OSCURO if activo else K.GRIS
-            self.barra.controls.append(ft.Container(
+    def _render(self) -> None:
+        self.body.content = self._content(self.sections[self.index])
+        self.bar.controls = []
+        for i, section in enumerate(self.sections):
+            active = i == self.index
+            color = K.ORANGE_DARK if active else K.GRAY
+            self.bar.controls.append(ft.Container(
                 padding=ft.Padding.symmetric(horizontal=12, vertical=6), border_radius=14,
-                bgcolor=ft.Colors.with_opacity(0.12, K.NARANJA) if activo else None, on_click=lambda e, i=i: self._cambiar(i), ink=True,
-                content=ft.Column([ft.Icon(s["icono"] if activo else s["icono_out"], color=col, size=26),
-                                   ft.Text(s["titulo"], size=13, color=col, weight=ft.FontWeight.BOLD if activo else ft.FontWeight.W_500)],
+                bgcolor=ft.Colors.with_opacity(0.12, K.ORANGE) if active else None, on_click=lambda e, i=i: self._switch_to(i), ink=True,
+                content=ft.Column([ft.Icon(section["icon"] if active else section["icon_out"], color=color, size=26),
+                                   ft.Text(section["title"], size=13, color=color, weight=ft.FontWeight.BOLD if active else ft.FontWeight.W_500)],
                                   spacing=2, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER)))
 
     def build(self) -> ft.Container:
-        return ft.Container(expand=True, bgcolor=K.FONDO, content=ft.Column([
-            self.cabecera, self.cuerpo,
-            ft.Container(bgcolor="white", padding=ft.Padding.symmetric(horizontal=8, vertical=6), content=self.barra,
+        return ft.Container(expand=True, bgcolor=K.BACKGROUND, content=ft.Column([
+            self.header, self.body,
+            ft.Container(bgcolor="white", padding=ft.Padding.symmetric(horizontal=8, vertical=6), content=self.bar,
                          shadow=ft.BoxShadow(blur_radius=10, color=ft.Colors.with_opacity(0.08, "#0F172A"), offset=ft.Offset(0, -2)))], spacing=0, expand=True))

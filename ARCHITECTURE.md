@@ -1,297 +1,299 @@
 
-# Especificación Técnica y Arquitectura del Sistema (`2Morrow` / Kairos)
+# Technical Specification and System Architecture (`2Morrow` / Kairos)
 
-> **Revisión 2026-12-13.** Este documento se ha actualizado para reflejar la implementación real del MVP Kairos
-> (paciente, familiar y unidad de EM). La revisión y su justificación quedan registradas en
-> [`CHANGES_ARCHITECTURE.md`](./CHANGES_ARCHITECTURE.md) y en el historial del §10.
+> **Revision 2026-12-13.** This document has been updated to reflect the actual implementation of the Kairos MVP
+> (patient, family member and MS unit). The revision and its rationale are recorded in
+> [`CHANGES_ARCHITECTURE.md`](./CHANGES_ARCHITECTURE.md) and in the history in §10.
 
-## 1. Topología e Infraestructura (Intra y Extra Repositorio)
+## 1. Topology and Infrastructure (Intra and Extra Repository)
 
-El sistema opera bajo una arquitectura desacoplada cliente-servidor orientada a eventos clínicos, dividida en tres capas externas y una capa de aplicación contenida en este repositorio:
+The system operates under a decoupled, client-server, event-oriented architecture for clinical data, split into three external layers and one application layer contained in this repository:
 
-- **Capa de Presentación y Servidor Web (Render):** Aplicación web reactiva construida en **Python 3.14 / Flet** (`ft.AppView.WEB_BROWSER`). Se ejecuta como un proceso persistente sobre WebSockets escuchando en `0.0.0.0:$PORT` (8550 por defecto) y sirve los assets estáticos desde `app/assets/` (`assets_dir="assets"`). El despliegue es continuo (CI/CD) desde la rama `main` de GitHub.
-- **Capa de Persistencia, Auth y Seguridad (Supabase):**
-  - **Authentication:** Gestión de identidades mediante JWT (`auth.users`).
-  - **PostgreSQL + PostgREST:** Almacenamiento relacional y documental (`jsonb`) expuesto vía API REST.
-  - **Row-Level Security (RLS):** La seguridad reside en el motor de base de datos, no en el frontend. Toda consulta desde Python hereda el contexto de sesión (`auth.uid()`) del cliente autenticado.
-- **Capa Analítica Offline:** Entrenamiento e inferencia con `scikit-learn`, `pandas` y `joblib`. Los artefactos `.pkl` se versionan en `models_artifacts/` y se cargan en memoria desde la app.
-- **Configuración y Secretos:** Inyección estricta mediante variables de entorno (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `PORT`). `SUPABASE_SERVICE_KEY` se usa **solo** en scripts offline de importación (`database_scripts/import_dataset.py`). Prohibido hardcodear credenciales o incluir archivos `.env` en el control de versiones (`.env` está en `.gitignore`).
-- **Modos de ejecución:** (a) **real**, contra Supabase con el JWT del usuario; (b) **demo sin cuenta**, con `DemoDatabase` en memoria que imita la API de Supabase y no escribe nada en red.
+- **Presentation and Web Server Layer (Render):** Reactive web application built in **Python 3.14 / Flet** (`ft.AppView.WEB_BROWSER`). It runs as a persistent process over WebSockets listening on `0.0.0.0:$PORT` (8550 by default) and serves the static assets from `app/assets/` (`assets_dir="assets"`). Deployment is continuous (CI/CD) from the `main` branch on GitHub.
+- **Persistence, Auth and Security Layer (Supabase):**
+  - **Authentication:** Identity management via JWT (`auth.users`).
+  - **PostgreSQL + PostgREST:** Relational and document storage (`jsonb`) exposed via REST API.
+  - **Row-Level Security (RLS):** Security resides in the database engine, not in the frontend. Every query from Python inherits the session context (`auth.uid()`) of the authenticated client.
+- **Offline Analytics Layer:** Training and inference with `scikit-learn`, `pandas` and `joblib`. The `.pkl` artifacts are versioned in `models_artifacts/` and loaded into memory from the app.
+- **Configuration and Secrets:** Strict injection via environment variables (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `PORT`). `SUPABASE_SERVICE_KEY` is used **only** in offline import scripts (`database_scripts/import_dataset.py`). Hardcoding credentials or including `.env` files in version control is forbidden (`.env` is in `.gitignore`).
+- **Execution modes:** (a) **real**, against Supabase with the user's JWT; (b) **demo without an account**, with an in-memory `DemoDatabase` that mimics the Supabase API and writes nothing to the network.
 
 ---
 
-## 2. Estructura del Repositorio
+## 2. Repository Structure
 
 ```text
 .
-├── app/                              # Núcleo ejecutable de la aplicación Flet
-│   ├── app.py                        # Entrypoint, enrutado por rol y ciclo de vida de página
-│   ├── data_base.py                  # DatabaseManager: cliente Supabase encapsulado
-│   ├── login_page.py                 # Auth (login/signup) + botones de modo demo
-│   ├── demo_backend.py               # DemoDatabase: Supabase en memoria para demos
-│   ├── shell_kairos.py               # Cabecera + pestañas inferiores comunes a los 3 roles
-│   ├── theme_kairos.py               # Colores, tipografía y componentes UI reutilizables
-│   ├── kairos_data.py                # Única capa de acceso a tablas (LogPatient, Users, vínculos...)
-│   ├── kairos_service.py             # Predicción "mañana", KPIs, resumen y preguntas
-│   ├── kairos_flujos.py              # Flujos datos+modelo: previsión, guardar día, publicar familia
-│   ├── weather_service.py            # Open-Meteo por provincia (Barcelona, Girona, Lleida, Tarragona)
-│   ├── predict_service.py            # Inferencia del modelo de brotes a 7 días (pestaña Predict Demo)
-│   ├── assets/informes/              # PDFs generados (ignorados por git, servidos en /informes/...)
+├── app/                              # Executable core of the Flet application
+│   ├── app.py                        # Entrypoint, role-based routing and page lifecycle
+│   ├── data_base.py                  # DatabaseManager: encapsulated Supabase client
+│   ├── login_page.py                 # Auth (login/signup) + demo mode buttons
+│   ├── demo_backend.py               # DemoDatabase: in-memory Supabase for demos
+│   ├── shell_kairos.py               # Header + bottom tabs shared by the 3 roles
+│   ├── theme_kairos.py               # Colors, typography and reusable UI components
+│   ├── kairos_data.py                # Single table access layer (LogPatient, Users, links...)
+│   ├── kairos_service.py             # "Tomorrow" prediction, KPIs, summary and questions
+│   ├── kairos_flows.py              # Data+model flows: prediction, save day, publish to family
+│   ├── weather_service.py            # Open-Meteo by province (Barcelona, Girona, Lleida, Tarragona)
+│   ├── predict_service.py            # Inference of the 7-day flare model (Predict Demo tab)
+│   ├── assets/informes/              # Generated PDFs (ignored by git, served at /informes/...)
 │   ├── patient_page/
-│   │   ├── general_manager.py        # Navegación del rol Paciente (5 pestañas + Perfil)
-│   │   ├── onboarding.py             # Alta/edición del perfil del paciente
-│   │   ├── manana.py                 # Previsión de mañana en palabras
-│   │   ├── registrar.py              # Check-in diario + regla de 24 h + cuestionario mensual
-│   │   ├── patrones.py               # Patrones propios y calendario de colores
-│   │   ├── los_mios.py               # Notas, mensajes, familiares y permisos
-│   │   ├── gastos.py                 # Libro de gastos/facturas, impacto funcional y dependencia
-│   │   └── perfil.py                 # Perfil, ficha (solo lectura), unidad y datos de ejemplo
+│   │   ├── general_manager.py        # Patient role navigation (5 tabs + Profile)
+│   │   ├── onboarding.py             # Patient profile creation/editing
+│   │   ├── morning.py                 # Tomorrow's prediction in words
+│   │   ├── checkin.py              # Daily check-in + 24 h rule + monthly questionnaire
+│   │   ├── patterns.py               # Own patterns and color calendar
+│   │   ├── my_people.py               # Notes, messages, family members and permissions
+│   │   ├── expenses.py                 # Expense/invoice log, functional impact and dependency
+│   │   └── profile.py                 # Profile, record (read-only), unit and sample data
 │   ├── familiar_page/
-│   │   ├── general_manager.py        # Navegación del rol Familiar (2 pestañas)
-│   │   └── hoy.py                    # Previsión compartida, avisos, notas y mensajes
+│   │   ├── general_manager.py        # Family member role navigation (2 tabs)
+│   │   └── today.py                    # Shared prediction, alerts, notes and messages
 │   └── doctor_page/
-│       ├── general_manager.py        # Navegación del rol Doctor (3 pestañas + Predict Demo)
-│       ├── semaforo.py               # Semáforo de pacientes, altas/bajas y cifras del panel
-│       ├── ficha.py                  # Ficha clínica editable por la unidad
-│       ├── visita.py                 # Informe de visita, resumen, preguntas y PDF
-│       ├── graficas_visita.py        # Gráficas PNG (matplotlib, backend Agg)
-│       ├── informe_pdf.py            # Ficha de 1 página en PDF (PdfPages)
-│       ├── kairos_pacientes.py       # Agrega datos de cada paciente para semáforo/informe
-│       └── predict_page_demo.py      # Laboratorio del modelo de brotes a 7 días
+│       ├── general_manager.py        # Doctor role navigation (3 tabs + Predict Demo)
+│       ├── traffic_light.py               # Patient traffic light, onboarding/removal and panel figures
+│       ├── clinical_record.py                  # Clinical record editable by the unit
+│       ├── visit.py                 # Visit report, summary, questions and PDF
+│       ├── visit_charts.py        # PNG charts (matplotlib, Agg backend)
+│       ├── report_pdf.py            # 1-page PDF record (PdfPages)
+│       ├── kairos_patients.py       # Aggregates each patient's data for the traffic light/report
+│       └── predict_page_demo.py      # 7-day flare model lab
 ├── database_scripts/
-│   ├── create_table.sql              # DDL idempotente desde cero + GRANT + políticas RLS
-│   ├── migracion_kairos.sql          # Migración NO destructiva (Family-Patient, Ficha, Mensaje)
-│   ├── add_fatigue.py                # Añade cansancio/cansancio_manana al dataset del equipo
-│   └── import_dataset.py             # Sube dataset_kairos.csv a LogPatient (offline)
+│   ├── create_table.sql              # Idempotent DDL from scratch + GRANT + RLS policies
+│   ├── migracion_kairos.sql          # NON-destructive migration (Family-Patient, Ficha, Mensaje)
+│   ├── add_fatigue.py                # Adds cansancio/cansancio_manana to the team dataset
+│   └── import_dataset.py             # Uploads dataset_kairos.csv to LogPatient (offline)
 ├── datasets_void/
-│   ├── dataset_sintetico_brotes_em.csv   # Cohorte del equipo (120 pacientes x 90 días)
-│   └── dataset_kairos.csv                # Dataset anterior + columnas de cansancio
+│   ├── dataset_sintetico_brotes_em.csv   # Team cohort (120 patients x 90 days)
+│   └── dataset_kairos.csv                # Previous dataset + fatigue columns
 ├── models_artifacts/
-│   ├── modelo_cansancio_manana.pkl       # HistGradientBoosting + umbral + metadatos (Kairos)
-│   └── modelo_fatiga_em.pkl              # RandomForest de brotes a 7 días (equipo)
-├── prediction_models/                    # Módulos puros (sin flet ni supabase)
-│   ├── fatigue_model.py                  # Modelo de cansancio de mañana + explicabilidad
-│   ├── kpis.py                           # KPIs e informe de visita del médico
-│   ├── train_fatigue.py                  # Entrenamiento offline -> .pkl
-│   ├── ment_phys_fatigue.py              # Pipeline del modelo de brotes a 7 días
-│   └── EVENTS.md                         # Contrato de los datos guardados en LogPatient
-├── resources/                            # Documentación auxiliar y enlaces
-├── ARCHITECTURE.md                       # Documento maestro de arquitectura (versionado)
-├── CHANGES_ARCHITECTURE.md               # Log técnico de cambios y desviaciones
-├── requirements.txt                      # Dependencias fijadas
+│   ├── modelo_cansancio_manana.pkl       # HistGradientBoosting + threshold + metadata (Kairos)
+│   └── modelo_fatiga_em.pkl              # 7-day flare RandomForest (team)
+├── prediction_models/                    # Pure modules (no flet or supabase)
+│   ├── fatigue_model.py                  # Tomorrow's fatigue model + explainability
+│   ├── kpis.py                           # KPIs and doctor's visit report
+│   ├── train_fatigue.py                  # Offline training -> .pkl
+│   ├── ment_phys_fatigue.py              # 7-day flare model pipeline
+│   └── EVENTS.md                         # Contract for the data stored in LogPatient
+├── resources/                            # Auxiliary documentation and links
+├── ARCHITECTURE.md                       # Master architecture document (versioned)
+├── CHANGES_ARCHITECTURE.md               # Technical log of changes and deviations
+├── requirements.txt                      # Pinned dependencies
 └── README.md
 ```
 
 ---
 
-## 3. Modelo de Datos y Contratos de Base de Datos
+## 3. Data Model and Database Contracts
 
-El esquema sigue una normalización estricta en identidades y un modelo híbrido relacional-documental para telemetría clínica (`database_scripts/create_table.sql` + `database_scripts/migracion_kairos.sql`):
+The schema follows strict normalization in identities and a hybrid relational-document model for clinical telemetry (`database_scripts/create_table.sql` + `database_scripts/migracion_kairos.sql`):
 
-| Tabla | Clave Primaria | Esquema y Restricciones | Política RLS / Contrato de Acceso |
+| Table | Primary Key | Schema and Constraints | RLS Policy / Access Contract |
 | --- | --- | --- | --- |
-| **`Users`** | `"UUID"` (`uuid` FK `auth.users`) | `name` (text), `email` (text UNIQUE), `role` (`'Doctor' \| 'Paciente' \| 'Familiar'`) | **Fuente única de verdad** para datos personales. Lectura/escritura propia; lectura cruzada entre médico y paciente, y entre paciente/familiar según vínculo. |
-| **`Doctor`** | `"UUID"` (`uuid` FK `Users`) | Sin atributos redundantes. | Gestión propia. Su existencia valida privilegios de rol médico en políticas cruzadas. |
-| **`Patient`** | `"UUID"` (`uuid` FK `Users`) | Sin atributos redundantes. | Gestión propia; lectura habilitada para usuarios registrados en `Doctor`. |
-| **`Doc-Patient`** | `("UUID_DOC", "UUID_Patient", starttime)` | `starttime` (timestamptz), `endtime` (timestamptz NULL) | Relación N:M temporal. Una asignación está **activa** estrictamente cuando `endtime IS NULL`. El **paciente** crea el vínculo añadiendo el correo del profesional desde su Perfil; el Doctor puede cerrarlo. |
-| **`LogPatient`** | `("UUID", datetime)` | `event_type` (text), `data` (**`jsonb`**) | El Paciente solo inserta y lee sus filas (`UUID = auth.uid()`). El Doctor solo lee filas de pacientes con vínculo activo. El Familiar solo lee lo compartido (ver abajo). |
-| **`Family-Patient`** | `("UUID_FAM", "UUID_Patient", starttime)` | `relacion` (text), `comparte_prevision` (bool), `comparte_notas` (bool), `endtime` (timestamptz NULL) | El paciente gestiona sus vínculos; el familiar solo ve los suyos. Vínculo activo cuando `endtime IS NULL`. |
-| **`Ficha`** | `"UUID_Patient"` (`uuid` FK `Patient`) | `data` (**`jsonb`**), `updated_by` (FK `Doctor`), `updated_at` | La edita el médico con vínculo activo en `Doc-Patient`; el paciente solo lee la suya. |
-| **`Mensaje`** | `id` (`bigint` identity) | `de`, `para` (FK `Users`), `texto` (text, `≤ 500`), `creado` (timestamptz), `leido` (bool) | Cada uno lee los suyos; solo se escribe entre vínculos activos médico-paciente o familiar-paciente. |
+| 2026-12-13 | Catalan UI and English code | All user-visible texts were translated to Catalan. Identifiers, comments and docstrings were translated to English, and modules/functions were renamed accordingly (e.g. `kairos_flows.py`, `morning.py`, `checkin.py`, `patterns.py`, `my_people.py`, `expenses.py`, `profile.py`, `today.py`, `traffic_light.py`, `clinical_record.py`, `visit.py`, `visit_charts.py`, `report_pdf.py`, `kairos_patients.py`). The persisted data contract was not modified. |
+| **`Users`** | `"UUID"` (`uuid` FK `auth.users`) | `name` (text), `email` (text UNIQUE), `role` (`'Doctor' \| 'Paciente' \| 'Familiar'`) | **Single source of truth** for personal data. Own read/write; cross-read between doctor and patient, and between patient/family member according to link. |
+| **`Doctor`** | `"UUID"` (`uuid` FK `Users`) | No redundant attributes. | Own management. Its existence validates medical-role privileges in cross policies. |
+| **`Patient`** | `"UUID"` (`uuid` FK `Users`) | No redundant attributes. | Own management; read enabled for users registered in `Doctor`. |
+| **`Doc-Patient`** | `("UUID_DOC", "UUID_Patient", starttime)` | `starttime` (timestamptz), `endtime` (timestamptz NULL) | Temporal N:M relationship. An assignment is **active** strictly when `endtime IS NULL`. The **patient** creates the link by adding the professional's email from their Profile; the Doctor can close it. |
+| **`LogPatient`** | `("UUID", datetime)` | `event_type` (text), `data` (**`jsonb`**) | The Patient only inserts and reads their own rows (`UUID = auth.uid()`). The Doctor only reads rows of patients with an active link. The Family member only reads what is shared (see below). |
+| **`Family-Patient`** | `("UUID_FAM", "UUID_Patient", starttime)` | `relacion` (text), `comparte_prevision` (bool), `comparte_notas` (bool), `endtime` (timestamptz NULL) | The patient manages their links; the family member only sees their own. Active link when `endtime IS NULL`. |
+| **`Ficha`** | `"UUID_Patient"` (`uuid` FK `Patient`) | `data` (**`jsonb`**), `updated_by` (FK `Doctor`), `updated_at` | Edited by the doctor with an active link in `Doc-Patient`; the patient only reads their own. |
+| **`Mensaje`** | `id` (`bigint` identity) | `de`, `para` (FK `Users`), `texto` (text, `≤ 500`), `creado` (timestamptz), `leido` (bool) | Each person reads their own; writing is only allowed between active doctor-patient or family member-patient links. |
 
-### 3.1 Contrato del Payload `LogPatient.data` (`jsonb`)
+### 3.1 `LogPatient.data` Payload Contract (`jsonb`)
 
-Para evitar migraciones DDL ante nuevos sensores o métricas, toda telemetría variable se serializa en `data`. Cada evento incluye `fecha` (`AAAA-MM-DD`) y se guarda con microsegundos, ya que la PK es `("UUID", datetime)`:
+To avoid DDL migrations when new sensors or metrics are added, all variable telemetry is serialized in `data`. Every event includes `fecha` (`YYYY-MM-DD`) and is stored with microseconds, since the PK is `("UUID", datetime)`:
 
-| `event_type` | Quién lo escribe | `data` |
+| `event_type` | Who writes it | `data` |
 | --- | --- | --- |
-| `registro_diario` | Paciente (Registrar) | `horas_sueno`, `indice_sueno`, `nivel_estres` (0-3), `pasos_diarios`, `variacion_pasos_pct`, `temperatura_c`, `variacion_temperatura_c`, `estacion`, los 8 síntomas 0/1 (`vision_borrosa`, `dolor_ocular`, `diplopia`, `parestesias`, `debilidad_motora`, `mareo_inestabilidad`, `problemas_vejiga`, `boira_mental`), `sintomas_persisten_24h`, `cansancio` (0-10), `urgencia` [] |
-| `perfil` | Paciente (alta y edición) | `provincia`, `sexo`, `anio_nacimiento`, `actividades` [], `hora_aviso`, `telefono`, `permisos` {`meteo`, `unidad`, `familia`} |
-| `prevision` | App al guardar el día | `riesgo` (`bajo`/`medio`/`alto`), `titulo`, `aviso_24h`, `ayuda` [] |
-| `aviso` | App al guardar el día | `tipo` (`sintomas_24h`/`urgencia`), `sintomas` [] |
-| `nota` | Paciente (Los míos) | `texto` (≤ 500), `compartir` (bool), `tema` |
-| `cuestionario` | Paciente (mensual) | `mfis5` (0-20), `eq5d_vas` (0-100) |
-| `gasto` | Paciente (Gastos) | `categoria`, `importe_eur`, `concepto` (opcional), `factura` (bool, opcional) |
-| `impacto` | Paciente (Gastos) | `trabajo_perdido` 0/1, `planes_cancelados` 0/1 |
-| `dependencia` | Paciente (Gastos) | `fase` 0-4 |
+| `registro_diario` | Patient (Register) | `horas_sueno`, `indice_sueno`, `nivel_estres` (0-3), `pasos_diarios`, `variacion_pasos_pct`, `temperatura_c`, `variacion_temperatura_c`, `estacion`, the 8 symptoms 0/1 (`vision_borrosa`, `dolor_ocular`, `diplopia`, `parestesias`, `debilidad_motora`, `mareo_inestabilidad`, `problemas_vejiga`, `boira_mental`), `sintomas_persisten_24h`, `cansancio` (0-10), `urgencia` [] |
+| `perfil` | Patient (signup and editing) | `provincia`, `sexo`, `anio_nacimiento`, `actividades` [], `hora_aviso`, `telefono`, `permisos` {`meteo`, `unidad`, `familia`} |
+| `prevision` | App when saving the day | `riesgo` (`bajo`/`medio`/`alto`), `titulo`, `aviso_24h`, `ayuda` [] |
+| `aviso` | App when saving the day | `tipo` (`sintomas_24h`/`urgencia`), `sintomas` [] |
+| `nota` | Patient (My people) | `texto` (≤ 500), `compartir` (bool), `tema` |
+| `cuestionario` | Patient (monthly) | `mfis5` (0-20), `eq5d_vas` (0-100) |
+| `gasto` | Patient (Expenses) | `categoria`, `importe_eur`, `concepto` (optional), `factura` (bool, optional) |
+| `impacto` | Patient (Expenses) | `trabajo_perdido` 0/1, `planes_cancelados` 0/1 |
+| `dependencia` | Patient (Expenses) | `fase` 0-4 |
 
-*Todo consumidor de `LogPatient` debe realizar lecturas defensivas (`.get("clave", "--")`) sobre el diccionario `data`, asumiendo que registros de distintos `event_type` pueden contener esquemas heterogéneos.* El detalle completo vive en `prediction_models/EVENTS.md`.
+*Every consumer of `LogPatient` must perform defensive reads (`.get("key", "--")`) on the `data` dictionary, assuming that records of different `event_type` may contain heterogeneous schemas.* The full detail lives in `prediction_models/EVENTS.md`.
 
-`Ficha.data` contiene `tipo_em`, `anio_dx`, `tratamiento`, `edss`, `comorbilidades` [], `escalas` [{`fecha`, `barthel`, `hads_d`}], `episodios` [{`fecha`, `estado`}], `notas`. Las etiquetas de entrenamiento (`cansancio_manana`, `dia_malo_manana`, `brote_proximos_7d/14d`, `dias_hasta_brote`) **no** se guardan: se calculan al entrenar.
-
----
-
-## 4. Contratos de Interfaz entre Módulos (Python)
-
-Para mantener el desacoplamiento entre enrutamiento, navegación y vistas, cada componente respeta las siguientes firmas:
-
-1. **Punto de Entrada (`app/app.py`):**
-   * Controla exclusivamente `page.controls`, `page.padding` y el enrutamiento por `perfil["role"]` (`Paciente`, `Doctor`, `Familiar`).
-   * Provee el callback `on_logout: Callable[[], None]` hacia los gestores inferiores para limpiar estado y volver a `LoginPage`.
-
-2. **Gestores de Navegación (`GeneralManagerPatient` / `GeneralManagerDoctor` / `GeneralManagerFamiliar`):**
-   * Firma del constructor: `__init__(self, page: ft.Page, db: DatabaseManager, perfil: dict, on_logout=None, vistas_extra: dict = None)`.
-   * Exponen un único método público de renderizado: `build() -> ft.Control`.
-   * **Contrato de inyección de sub-vistas:** cualquier vista inyectada en `vistas_extra` (por `titulo`) debe implementar `build() -> ft.Control` y recibir el gestor como `app`.
-
-3. **Marco de navegación (`ShellKairos`):**
-   * Firma: `ShellKairos(page, nombre, subtitulo, secciones, on_logout, extra_header=None)`.
-   * `secciones = [{"titulo", "icono", "icono_out", "vista"}]`; `vista.build() -> ft.Control`.
-   * Métodos: `build() -> ft.Container`, `ir_a(titulo: str)`, `refrescar_actual()`.
-
-4. **Capa de Acceso a Datos (`DatabaseManager`):**
-   * Ninguna vista instancia clientes de Supabase por su cuenta; reutiliza la instancia `db` inyectada tras la autenticación para preservar el JWT activo.
-   * API: `connect_database()`, `signup()`, `login()`, `relogin_tokenized()`, `get_refresh_token()`, `logged()`, `get_select_database()`, `insert_rows_database()`, `delete_row_by_id()`, `update_row_by_id()` y acceso controlado a `db._client` desde `kairos_data.py`.
-
-5. **Capa de datos de Kairos (`app/kairos_data.py`):**
-   * Única capa que habla con las tablas. Ante error de red/RLS devuelve `[]`, `None` o `False` y lo imprime; nunca rompe la UI.
-   * Contrato: `leer_eventos`, `ultimo_evento`, `guardar_evento`, `leer_registros`, `perfil_paciente`, `pacientes_del_medico`, `vincular_medico`, `desvincular_paciente`, `familiares_del_paciente`, `vincular_familiar`, `actualizar_familiar`, `pacientes_del_familiar`, `leer_ficha`, `guardar_ficha`, `mensajes`, `enviar_mensaje`, `nombres`, `cargar_ejemplo`, `hace`.
-
-6. **Servicios puros (`app/kairos_service.py`, `app/predict_service.py`, `prediction_models/`):**
-   * No importan `flet` ni `supabase`. Reciben `list[dict]` estándar y devuelven diccionarios serializables.
-   * `kairos_service` puede importar `pandas`/`joblib`; `prediction_models` es la capa algorítmica sin estado de aplicación.
+`Ficha.data` contains `tipo_em`, `anio_dx`, `tratamiento`, `edss`, `comorbilidades` [], `escalas` [{`fecha`, `barthel`, `hads_d`}], `episodios` [{`fecha`, `estado`}], `notas`. The training labels (`cansancio_manana`, `dia_malo_manana`, `brote_proximos_7d/14d`, `dias_hasta_brote`) are **not** stored: they are computed at training time.
 
 ---
 
-## 5. Estándares de Desarrollo y Clean Code (Obligatorios)
+## 4. Module Interface Contracts (Python)
 
-Cualquier contribución o generación de código sobre este repositorio debe cumplir las siguientes directrices:
+To keep routing, navigation and views decoupled, each component honors the following signatures:
 
-1. **Modularidad Extrema (Single Responsibility Principle):**
-   * Prohibido mezclar lógica de negocio, llamadas a Supabase y construcción de componentes UI complejos en un mismo método.
-   * Cada nueva pestaña de `GeneralManager*` debe residir en su propio archivo independiente dentro del paquete correspondiente (`patient_page/`, `familiar_page/` o `doctor_page/`), y cada modelo en `prediction_models/`.
+1. **Entry Point (`app/app.py`):**
+   * Controls exclusively `page.controls`, `page.padding` and routing by `profile["role"]` (`Paciente`, `Doctor`, `Familiar`).
+   * Provides the `on_logout: Callable[[], None]` callback to the lower managers to clear state and return to `LoginPage`.
 
-2. **Justificación Explícita en Cabecera de Archivo:**
-   * Todo archivo `.py` nuevo o modificado debe iniciar con un *docstring* de módulo estructurado que declare:
-     * **Propósito:** responsabilidad única del archivo dentro del sistema.
-     * **Dependencias / Tablas:** qué módulos importa y qué tablas de Supabase lee o muta.
-     * **Contrato de Entrada/Salida:** qué parámetros recibe su clase/función principal y qué estructura retorna.
+2. **Navigation Managers (`PatientManager` / `DoctorManager` / `FamilyManager`):**
+   * Constructor signature: `__init__(self, page: ft.Page, db: DatabaseManager, profile: dict, on_logout=None, extra_views: dict = None)`.
+   * They expose a single public rendering method: `build() -> ft.Control`.
+   * **Sub-view injection contract:** any view injected into `extra_views` (by `title`) must implement `build() -> ft.Control` and receive the manager as `app`.
 
-3. **Contratos Tipados y Defensivos:**
-   * Uso obligatorio de *Type Hints* en firmas de clases, métodos y callbacks (`page: ft.Page`, `db: DatabaseManager`, `perfil: dict`, `-> ft.Control`).
-   * Toda operación de red o consulta a `DatabaseManager` debe estar envuelta en bloques `try / except` con manejo explícito de errores en la UI sin romper el hilo principal de Flet.
+3. **Navigation Frame (`ShellKairos`):**
+   * Signature: `ShellKairos(page, name, subtitle, sections, on_logout, extra_header=None)`.
+   * `sections = [{"title", "icon", "icon_out", "view"}]`; `vista.build() -> ft.Control`.
+   * Methods: `build() -> ft.Container`, `go_to(title: str)`, `refresh_current()`.
 
-4. **Aislamiento de Modelos Predictivos (`prediction_models/`):**
-   * Los algoritmos de análisis o predicción deben ser funciones o clases puras que reciban estructuras de datos estándar de Python (`list[dict]` extraídas de `LogPatient`) y devuelvan resultados serializables, sin importar `flet` ni `supabase` directamente.
+4. **Data Access Layer (`DatabaseManager`):**
+   * No view instantiates Supabase clients on its own; it reuses the injected `db` instance after authentication to preserve the active JWT.
+   * API: `connect_database()`, `signup()`, `login()`, `relogin_tokenized()`, `get_refresh_token()`, `logged()`, `get_select_database()`, `insert_rows_database()`, `delete_row_by_id()`, `update_row_by_id()` and controlled access to `db._client` from `kairos_data.py`.
 
-5. **Comentarios y Nombres:**
-   * El código y los identificadores siguen el dominio del producto (español/catalán en UI, inglés técnico cuando aporta claridad). Los textos visibles al paciente evitan tecnicismos y cifras innecesarias.
+5. **Kairos data layer (`app/kairos_data.py`):**
+   * Single layer that talks to the tables. On network/RLS error it returns `[]`, `None` or `False` and prints it; it never breaks the UI.
+   * Contract: `read_events`, `last_event`, `save_event`, `read_records`, `patient_profile`, `doctor_patients`, `link_doctor`, `unlink_patient`, `patient_family`, `link_family_member`, `update_family_member`, `family_patients`, `read_clinical_record`, `save_clinical_record`, `messages`, `send_message`, `names`, `load_sample`, `time_ago`.
+
+6. **Pure services (`app/kairos_service.py`, `app/predict_service.py`, `prediction_models/`):**
+   * They do not import `flet` or `supabase`. They receive standard `list[dict]` and return serializable dictionaries.
+   * `kairos_service` may import `pandas`/`joblib`; `prediction_models` is the algorithmic layer without application state.
 
 ---
 
-## 6. Gobernanza, Evolución del Esquema y Control de Cambios (Obligatorio)
+## 5. Development Standards and Clean Code (Mandatory)
 
-Para garantizar la estabilidad del sistema durante el desarrollo iterativo, cualquier agente de desarrollo o colaborador deberá regirse por las siguientes reglas:
+Any contribution or code generation on this repository must comply with the following guidelines:
 
-1. **Documento maestro versionado:**
-   * `ARCHITECTURE.md` es la **especificación maestra** del sistema y debe reflejar siempre el código desplegado.
-   * Toda modificación de este documento se considera una **revisión** y exige: (a) actualizar el contenido, (b) añadir una entrada en `CHANGES_ARCHITECTURE.md`, y (c) anotarla en el historial del §10.
-   * No se admite un cambio de arquitectura, contrato de interfaz o esquema sin su entrada correspondiente en el log.
+1. **Extreme Modularity (Single Responsibility Principle):**
+   * Mixing business logic, Supabase calls and construction of complex UI components in the same method is forbidden.
+   * Each new tab of `PatientManager` / `DoctorManager` / `FamilyManager` must live in its own independent file inside the corresponding package (`patient_page/`, `familiar_page/` or `doctor_page/`), and each model in `prediction_models/`.
 
-2. **Formato del log en `CHANGES_ARCHITECTURE.md`:**
-   * Cada entrada se documenta cronológicamente como un registro técnico estructurado que incluya:
-     * **Fecha y módulo afectado.**
-     * **Justificación técnica:** por qué la especificación requiere extensión o cambio.
-     * **Detalle del cambio:** nuevos contratos, firmas, rutas o flujos introducidos y su impacto en el resto del sistema.
+2. **Module Header:**
+   * Every new or modified `.py` file starts with a **one-line module docstring** stating its single responsibility.
+   * Comments and docstrings are written in **English**; every user-visible string is written in **Catalan**.
 
-3. **Evolución controlada del esquema de base de datos (`database_scripts/create_table.sql`):**
-   * Se permite modificar el esquema relacional únicamente cuando una funcionalidad no pueda resolverse mediante el campo flexible `LogPatient.data` (`jsonb`).
-   * **Sincronización obligatoria de DDL:** todo cambio aplicado en Supabase debe reflejarse de forma idempotente en `database_scripts/create_table.sql` (y, si aplica, en `migracion_kairos.sql`) y documentarse en `CHANGES_ARCHITECTURE.md`.
-   * **Integridad de seguridad (RLS):** queda estrictamente prohibido desactivar `ROW LEVEL SECURITY` o dejar tablas sin políticas explícitas. Toda nueva tabla o columna debe incluir:
-     * Sus correspondientes permisos `GRANT` para `authenticated`.
+3. **Typed and Defensive Contracts:**
+   * Mandatory use of *Type Hints* in class, method and callback signatures (`page: ft.Page`, `db: DatabaseManager`, `profile: dict`, `-> ft.Control`).
+   * Every network operation or query to `DatabaseManager` must be wrapped in `try / except` blocks with explicit error handling in the UI without breaking the Flet main thread.
+
+4. **Isolation of Predictive Models (`prediction_models/`):**
+   * Analysis or prediction algorithms must be pure functions or classes that receive standard Python data structures (`list[dict]` extracted from `LogPatient`) and return serializable results, without importing `flet` or `supabase` directly.
+
+5. **Comments and Names:**
+   * Identifiers, comments and docstrings are written in **English**; all user-visible texts are written in **Catalan**.
+   * Persisted data keeps its own contract in the original language: table/column names, `event_type`, `data`/CSV keys,
+     role values (`Paciente`, `Doctor`, `Familiar`), risk values (`bajo`, `medio`, `alto`) and model features are **not translated**.
+   * Patient-facing texts avoid technicalities and unnecessary figures.
+
+---
+
+## 6. Governance, Schema Evolution and Change Control (Mandatory)
+
+To guarantee the stability of the system during iterative development, any development agent or collaborator must abide by the following rules:
+
+1. **Versioned master document:**
+   * `ARCHITECTURE.md` is the **master specification** of the system and must always reflect the deployed code.
+   * Any modification of this document is considered a **revision** and requires: (a) updating the content, (b) adding an entry in `CHANGES_ARCHITECTURE.md`, and (c) noting it in the history in §10.
+   * No architecture, interface contract or schema change is accepted without its corresponding log entry.
+
+2. **Log format in `CHANGES_ARCHITECTURE.md`:**
+   * Each entry is documented chronologically as a structured technical record that includes:
+     * **Date and affected module.**
+     * **Technical justification:** why the specification requires an extension or change.
+     * **Change detail:** new contracts, signatures, routes or flows introduced and their impact on the rest of the system.
+
+3. **Controlled evolution of the database schema (`database_scripts/create_table.sql`):**
+   * Modifying the relational schema is allowed only when a feature cannot be resolved through the flexible `LogPatient.data` field (`jsonb`).
+   * **Mandatory DDL synchronization:** every change applied in Supabase must be reflected idempotently in `database_scripts/create_table.sql` (and, if applicable, in `migracion_kairos.sql`) and documented in `CHANGES_ARCHITECTURE.md`.
+   * **Security integrity (RLS):** it is strictly forbidden to disable `ROW LEVEL SECURITY` or leave tables without explicit policies. Every new table or column must include:
+     * Its corresponding `GRANT` permissions for `authenticated`.
      * `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`.
-     * Políticas `CREATE POLICY` granulares vinculadas a `auth.uid()` y al modelo de roles (`Doctor`, `Paciente`, `Familiar`), garantizando que ningún usuario acceda o mute registros fuera de su ámbito autorizado.
+     * Granular `CREATE POLICY` policies bound to `auth.uid()` and to the role model (`Doctor`, `Paciente`, `Familiar`), ensuring that no user accesses or mutates records outside their authorized scope.
 
-4. **Migraciones no destructivas:**
-   * Los scripts aplicables sobre una base existente (`migracion_kairos.sql`) deben ser **idempotentes** (`IF NOT EXISTS`, `DROP POLICY IF EXISTS`) y no borrar usuarios ni datos.
-
----
-
-## 7. Roles y Experiencia de Usuario
-
-La app se enruta por `Users.role` tras el login y comparte el marco visual `ShellKairos`:
-
-- **Paciente** (`patient_page/`): primera vez, `OnboardingPatient` (provincia, sexo, año de nacimiento, actividades, hora de aviso, permisos). Después, 5 pestañas: **Mañana**, **Registrar**, **Patrones**, **Los míos**, **Gastos**, más **Perfil** desde la cabecera. Lenguaje en palabras, sin cifras clínicas.
-- **Familiar** (`familiar_page/`): pestañas **Mañana** y **Mensajes**. Ve solo la previsión/avisos y las notas que el paciente comparte; **nunca** síntomas, registros diarios ni gastos (lo impone la RLS).
-- **Unidad de EM / Doctor** (`doctor_page/`): pestañas **Semáforo**, **Ficha**, **Informe de visita** y **Predict Demo**. El semáforo resume riesgo y adherencia; la ficha la edita la unidad; el informe calcula KPIs, gráficas, resumen automático, preguntas y PDF de una página.
-- **Modo demo** (`login_page.py` + `demo_backend.py`): botones «Probar sin cuenta» para Paciente, Familiar y Unidad de EM. Usa `DemoDatabase` con 8 pacientes del dataset y no toca Supabase.
+4. **Non-destructive migrations:**
+   * Scripts applicable to an existing database (`migracion_kairos.sql`) must be **idempotent** (`IF NOT EXISTS`, `DROP POLICY IF EXISTS`) and must not delete users or data.
 
 ---
 
-## 8. Capa de Servicios y Flujos de Datos
+## 7. Roles and User Experience
 
-- **Registro diario:** `RegistrarPatient` recoge cansancio, sueño, estrés y síntomas → `kairos_flujos.guardar_dia()` calcula la regla de síntomas > 24 h, guarda `registro_diario`, emite `aviso` si procede y publica `prevision` para la familia.
-- **Previsión de mañana:** `kairos_flujos.prevision_de()` lee los registros, pide la temperatura de mañana a Open-Meteo (`weather_service.py`, caché de 30 min) y llama a `kairos_service.prediccion_manana()`.
-- **Familia:** lee únicamente `prevision`, `aviso` y `nota` compartida (RLS). Los mensajes van por la tabla `Mensaje`.
-- **Vínculo paciente–unidad:** el paciente añade a su profesional por correo desde `Perfil › Mi unidad de EM` (`kairos_data.vincular_medico`); la unidad lo ve en su semáforo sin tener que buscarlo.
-- **Unidad:** `doctor_page/kairos_pacientes.py` agrega registros, gastos, impacto, cuestionarios, avisos y ficha; `visita.py` construye el informe con `kpis.visit_kpis()` y `graficas_visita.py`/`informe_pdf.py` generan los PNG/PDF.
-- **Privacidad por diseño:** el rol Familiar no recibe filas de `registro_diario` ni `gasto`; la separación se hace en PostgreSQL, no en Python.
+The app routes by `Users.role` after login and shares the `ShellKairos` visual frame:
+
+- **Patient** (`patient_page/`): first time, `OnboardingPatient` (province, sex, birth year, activities, alert time, permissions). Afterwards, 5 tabs: **Demà**, **Registre**, **Patrons**, **Els meus**, **Despeses**, plus **Perfil** from the header. Language in words, no clinical figures.
+- **Family member** (`familiar_page/`): **Demà** and **Missatges** tabs. Sees only the prediction/alerts and the notes the patient shares; **never** symptoms, daily records or expenses (enforced by RLS).
+- **MS Unit / Doctor** (`doctor_page/`): **Semàfor**, **Fitxa**, **Informe de visita** and **Predict Demo** tabs. The traffic light summarizes risk and adherence; the record is edited by the unit; the report computes KPIs, charts, automatic summary, questions and a one-page PDF.
+- **Demo mode** (`login_page.py` + `demo_backend.py`): «Try without an account» buttons for Patient, Family member and MS Unit. Uses `DemoDatabase` with 8 patients from the dataset and does not touch Supabase.
 
 ---
 
-## 9. Arquitectura de Predicción Clínica y Modelos ML
+## 8. Services Layer and Data Flows
 
-El sistema integra **dos modelos independientes** con propósitos distintos:
+- **Daily record:** `CheckInPatient` collects fatigue, sleep, stress and symptoms → `kairos_flows.save_day()` computes the > 24 h symptom rule, saves `registro_diario`, emits `aviso` if applicable and publishes `prevision` for the family.
+- **Tomorrow's prediction:** `kairos_flows.prediction_for()` reads the records, requests tomorrow's temperature from Open-Meteo (`weather_service.py`, 30 min cache) and calls `kairos_service.tomorrow_prediction()`.
+- **Family:** reads only `prevision`, `aviso` and shared `nota` (RLS). Messages go through the `Mensaje` table.
+- **Patient–unit link:** the patient adds their professional by email from `Perfil › La meva unitat d'EM` (`kairos_data.link_doctor`); the unit sees it in its traffic light without having to search for it.
+- **Unit:** `doctor_page/kairos_patients.py` aggregates records, expenses, impact, questionnaires, alerts and record; `visit.py` builds the report with `kpis.visit_kpis()` and `visit_charts.py`/`report_pdf.py` generate the PNG/PDF.
+- **Privacy by design:** the Family member role does not receive rows from `registro_diario` or `gasto`; the separation happens in PostgreSQL, not in Python.
 
-| Modelo | Módulo | Algoritmo | Horizonte | Uso en la app |
+---
+
+## 9. Clinical Prediction Architecture and ML Models
+
+The system integrates **two independent models** with different purposes:
+
+| Model | Module | Algorithm | Horizon | Use in the app |
 | --- | --- | --- | --- | --- |
-| **Cansancio de mañana** | `prediction_models/fatigue_model.py` | `HistGradientBoostingRegressor` | 1 día | Pestaña Mañana (paciente y familiar), Patrones e informe de visita |
-| **Brote/pseudobrote** | `prediction_models/ment_phys_fatigue.py` + `app/predict_service.py` | `RandomForestClassifier` | 7 días | Pestaña Predict Demo (laboratorio) |
+| **Tomorrow's fatigue** | `prediction_models/fatigue_model.py` | `HistGradientBoostingRegressor` | 1 day | Morning tab (patient and family member), Patterns and visit report |
+| **Flare/pseudo-flare** | `prediction_models/ment_phys_fatigue.py` + `app/predict_service.py` | `RandomForestClassifier` | 7 days | Predict Demo tab (lab) |
 
-Kairos **no diagnostica brotes**: los detecta con la regla clínica de síntomas > 24 h y la unidad los confirma (Calabrese 2019: solo EM ya diagnosticada).
+Kairos **does not diagnose flares**: it detects them with the clinical rule of symptoms > 24 h and the unit confirms them (Calabrese 2019: only already-diagnosed MS).
 
-### 9.1 Modelo de cansancio de mañana (`fatigue_model.py`)
+### 9.1 Tomorrow's fatigue model (`fatigue_model.py`)
 
-- **Objetivo:** predecir el cansancio de mañana (0-10) con el registro de hoy y la previsión del tiempo de mañana.
-- **Features:** `cansancio`, `cansancio_3d` (media móvil de 3 días), `horas_sueno`, `indice_sueno`, `nivel_estres`, `variacion_pasos_pct`, `n_sintomas`, `sintomas_persisten_24h`, `temperatura_manana`, `subida_temp_manana`.
-- **Validación:** `GroupShuffleSplit` agrupado por `paciente_id` (pacientes no vistos). Umbral de aviso calibrado para detectar ≥ 80 % de días malos (`cansancio ≥ 7`).
-- **Explicabilidad:** para cada feature se recalcula la predicción con el valor mediano y se mide el impacto; se devuelven los 3 motivos principales.
-- **Referencia de calidad (dataset del equipo):** MAE ≈ 0,7 puntos (baseline copiar hoy ≈ 0,8), detección ≈ 80 % de días malos (precisión ≈ 0,7), AUC ≈ 0,94.
-- **Degradación controlada:** `kairos_service._bundle()` intenta cargar el `.pkl`; si falta o es incompatible, reentrena en memoria con `dataset_kairos.csv`.
+- **Objective:** predict tomorrow's fatigue (0-10) with today's record and tomorrow's weather forecast.
+- **Features:** `cansancio`, `cansancio_3d` (3-day moving average), `horas_sueno`, `indice_sueno`, `nivel_estres`, `variacion_pasos_pct`, `n_sintomas`, `sintomas_persisten_24h`, `temperatura_manana`, `subida_temp_manana`.
+- **Validation:** `GroupShuffleSplit` grouped by `paciente_id` (unseen patients). Warning threshold calibrated to detect ≥ 80 % of bad days (`cansancio ≥ 7`).
+- **Explainability:** for each feature the prediction is recomputed with the median value and the impact is measured; the top 3 reasons are returned.
+- **Quality reference (team dataset):** MAE ≈ 0.7 points (baseline copying today ≈ 0.8), detection ≈ 80 % of bad days (precision ≈ 0.7), AUC ≈ 0.94.
+- **Controlled degradation:** `kairos_service._bundle()` tries to load the `.pkl`; if it is missing or incompatible, it retrains in memory with `dataset_kairos.csv`.
 
-### 9.2 Contrato del artefacto `models_artifacts/modelo_cansancio_manana.pkl`
+### 9.2 Artifact Contract `models_artifacts/modelo_cansancio_manana.pkl`
 
-Serializado con `joblib.dump()`, es el diccionario que devuelve `fatigue_model.train()`:
+Serialized with `joblib.dump()`, it is the dictionary returned by `fatigue_model.train()`:
 
-| Clave | Tipo | Descripción |
+| Key | Type | Description |
 | --- | --- | --- |
-| `model` | `HistGradientBoostingRegressor` | Estimador entrenado. |
-| `features` | `list[str]` | Columnas esperadas, en orden. |
-| `threshold` | `float` | Umbral de cansancio para el aviso (calibrado a recall ≥ 0,8). |
-| `metrics` | `dict` | MAE, baseline, recall, precision y AUC de validación. |
-| `medians` | `dict[str, float]` | Medianas para el cálculo de motivos. |
+| `model` | `HistGradientBoostingRegressor` | Trained estimator. |
+| `features` | `list[str]` | Expected columns, in order. |
+| `threshold` | `float` | Fatigue threshold for the alert (calibrated to recall ≥ 0.8). |
+| `metrics` | `dict` | MAE, baseline, recall, precision and validation AUC. |
+| `medians` | `dict[str, float]` | Medians for the reason calculation. |
 
-Se regenera con `python prediction_models/train_fatigue.py`.
+It is regenerated with `python prediction_models/train_fatigue.py`.
 
-### 9.3 Contrato de `kairos_service` (inferencia y presentación)
+### 9.3 `kairos_service` Contract (inference and presentation)
 
-- `prediccion_manana(rows, temp_manana=None) -> dict` → `{"cansancio", "energia", "riesgo", "titulo", "frase", "motivos": [{"texto", "sube"}], "consejos", "aviso_24h"}`.
-- `historico_avisos(rows) -> list[dict]` → `[{"fecha", "risk"}]` (lo que el modelo habría avisado cada día).
-- `informe_visita(rows, period_days=90, **extra) -> dict` → salida de `kpis.visit_kpis`.
-- `sintomas_24h(hoy, ayer) -> int` → regla clínica de persistencia.
-- `resumen_visita(inf, nombre) -> list[str]` y `responder_pregunta(inf, pregunta) -> str` → resumen y asistente por reglas, sin IA externa.
-- `filas_demo()` / `pacientes_demo()` → datos de ejemplo desde `datasets_void/dataset_kairos.csv`.
+- `tomorrow_prediction(rows, tomorrow_temp=None) -> dict` → `{"cansancio", "energia", "riesgo", "titulo", "frase", "motivos": [{"texto", "sube"}], "consejos", "aviso_24h"}`.
+- `alert_history(rows) -> list[dict]` → `[{"fecha", "risk"}]` (what the model would have warned each day).
+- `visit_report(rows, period_days=90, **extra) -> dict` → output of `kpis.visit_kpis`.
+- `symptoms_24h(today, yesterday) -> int` → clinical persistence rule.
+- `visit_summary(report, name) -> list[str]` and `answer_question(report, question) -> str` → summary and rule-based assistant, without external AI.
+- `demo_rows()` / `demo_patients()` → sample data from `datasets_void/dataset_kairos.csv`.
 
-### 9.4 Modelo de brotes a 7 días (`ment_phys_fatigue.py` + `predict_service.py`)
+### 9.4 7-day flare model (`ment_phys_fatigue.py` + `predict_service.py`)
 
-- **Pipeline offline:** features por paciente con medias móviles de 3 días y desviación respecto a la línea base (`diff_personal`) sobre estrés, sueño, pasos y temperatura, más `total_sintomas_hoy`.
-- **Prevención de leakage:** `GroupShuffleSplit` por `paciente_id`; se excluyen variables futuras o identificadores temporales (`dia`, `brote_proximos_14d`, `dias_hasta_brote`).
-- **Modelo:** `RandomForestClassifier(class_weight="balanced")` con umbral calibrado sobre la curva Precision-Recall (`0.690`). Referencia out-of-sample: **ROC-AUC 0.971**, **PR-AUC 0.699**, **F1 0.67** (recall 0.76, precision 0.59).
-- **Artefacto:** `models_artifacts/modelo_fatiga_em.pkl` = `{"modelo", "umbral_optimo", "columnas_features", "nombres_legibles"}`.
-- **Servicio:** `predict_service.predecir_desde_registros(registros) -> dict` acepta un `dict` o `list[dict]`, normaliza filas planas o anidadas bajo `data`, y devuelve `probabilidad_riesgo`, `nivel_riesgo` (`BAJO` < 0.40, `MODERADO` 0.40-0.689, `ALTO` ≥ 0.690), `motivos_principales`, `aviso_clinico_brote_real` y `recomendacion`.
-- **Salvaguarda clínica:** si `sintomas_persisten_24h == 1`, se activa `aviso_clinico_brote_real` y se sustituye el consejo de autocuidado por una alerta de contacto médico.
-- **Integración UI:** `PredictDemoDoctor` (pestaña `Predict Demo`) permite introducir variables a mano o generar perfiles sintéticos, contextualiza con 2 días basales y muestra el JSON de salida. Su import está protegido en `GeneralManagerDoctor` para que un fallo del modelo no tumbe el resto de la app.
+- **Offline pipeline:** features per patient with 3-day moving averages and deviation from the baseline (`diff_personal`) on stress, sleep, steps and temperature, plus `total_sintomas_hoy`.
+- **Leakage prevention:** `GroupShuffleSplit` by `paciente_id`; future variables or temporal identifiers (`dia`, `brote_proximos_14d`, `dias_hasta_brote`) are excluded.
+- **Model:** `RandomForestClassifier(class_weight="balanced")` with a threshold calibrated on the Precision-Recall curve (`0.690`). Out-of-sample reference: **ROC-AUC 0.971**, **PR-AUC 0.699**, **F1 0.67** (recall 0.76, precision 0.59).
+- **Artifact:** `models_artifacts/modelo_fatiga_em.pkl` = `{"modelo", "umbral_optimo", "columnas_features", "nombres_legibles"}`.
+- **Service:** `predict_service.predict_from_records(records) -> dict` accepts a `dict` or `list[dict]`, normalizes flat rows or rows nested under `data`, and returns `probabilidad_riesgo`, `nivel_riesgo` (`BAJO` < 0.40, `MODERADO` 0.40-0.689, `ALTO` ≥ 0.690), `motivos_principales`, `aviso_clinico_brote_real` and `recomendacion`.
+- **Clinical safeguard:** if `sintomas_persisten_24h == 1`, `aviso_clinico_brote_real` is activated and the self-care advice is replaced by a medical contact alert.
+- **UI integration:** `PredictDemoDoctor` (`Predict Demo` tab) allows entering variables by hand or generating synthetic profiles, contextualizes with 2 baseline days and shows the output JSON. Its import is protected in `DoctorManager` so that a model failure does not bring down the rest of the app.
 
-### 9.5 Paridad de entorno
+### 9.5 Environment parity
 
-Los `.pkl` se generan y consumen con **`scikit-learn==1.9.1`** (fijado en `requirements.txt`). Cualquier reentrenamiento debe hacerse dentro del entorno virtual del proyecto para evitar incompatibilidades de deserialización.
+The `.pkl` files are generated and consumed with **`scikit-learn==1.9.1`** (pinned in `requirements.txt`). Any retraining must be done inside the project's virtual environment to avoid deserialization incompatibilities.
 
 ---
 
-## 10. Historial de Revisiones
+## 10. Revision History
 
-| Fecha | Revisión | Cambio |
+| Date | Revision | Change |
 | --- | --- | --- |
-| 2026-12-13 | Actualización al MVP Kairos | Se documentan los 3 roles y sus pantallas, las tablas `Family-Patient`/`Ficha`/`Mensaje`, los `event_type` de `LogPatient`, la capa de servicios (`kairos_data`, `kairos_service`, `kairos_flujos`, `weather_service`, `demo_backend`), el modo demo y los dos modelos ML. Se sustituye la regla de inmutabilidad por un modelo de revisiones versionadas con log obligatorio en `CHANGES_ARCHITECTURE.md`. |
-| 2026-12-13 | Inversión del alta paciente–unidad | El paciente crea el vínculo añadiendo al profesional por correo; la unidad ya no da de alta pacientes. Sin cambios de tablas; las políticas RLS quedan pendientes de aplicar en Supabase (ver `CHANGES_ARCHITECTURE.md`). |
-| 2026-12-13 | Gastos: libro e historial de facturas | La pestaña Gastos pasa de mostrar solo 5 movimientos a un libro con historial por meses, filtros, totales y desglose con/sin factura. Las claves nuevas (`concepto`, `factura`) viven en `LogPatient.data`; sin cambios de tablas. |
+| 2026-12-13 | Update to the Kairos MVP | The 3 roles and their screens are documented, along with the `Family-Patient`/`Ficha`/`Mensaje` tables, the `event_type` values of `LogPatient`, the services layer (`kairos_data`, `kairos_service`, `kairos_flows`, `weather_service`, `demo_backend`), demo mode and the two ML models. The immutability rule is replaced by a versioned revision model with a mandatory log in `CHANGES_ARCHITECTURE.md`. |
+| 2026-12-13 | Reversal of the patient–unit onboarding | The patient creates the link by adding the professional by email; the unit no longer onboards patients. No table changes; the RLS policies are pending application in Supabase (see `CHANGES_ARCHITECTURE.md`). |
+| 2026-12-13 | Expenses: invoice log and history | The Expenses tab goes from showing only 5 movements to a log with history by month, filters, totals and a with/without invoice breakdown. The new keys (`concepto`, `factura`) live in `LogPatient.data`; no table changes. |
