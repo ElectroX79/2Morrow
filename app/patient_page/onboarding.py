@@ -28,6 +28,9 @@ class OnboardingPatient:
                            "telefono": p.get("telefono", ""), "permisos": dict(p.get("permisos") or {k: True for k, _ in PERMISSIONS})}
         self.error = ""
         self.root = ft.Container(expand=True, bgcolor=K.BACKGROUND)
+        self.screen = K.screen()
+        self.root.content = self.screen
+        self.scroll = self.screen.content
         self.phone = ft.TextField(label="Mòbil per a l'avís diari (opcional)", value=self.data["telefono"], keyboard_type=ft.KeyboardType.PHONE,
                                   text_size=K.TEXT_SIZE, border_radius=12, bgcolor="white")
 
@@ -83,8 +86,8 @@ class OnboardingPatient:
         children.append(ft.Row([K.big_button("Desa" if self.editing else "Comença", self._save, True)]))
         if self.editing:
             children.append(ft.Row([K.big_button("Cancel·la", lambda e: self.on_done())]))
-        self.root.content = K.screen(*children)
-        K.refresh(self.root)
+        self.scroll.controls = children
+        K.refresh(self.scroll)
 
     def build(self) -> ft.Control:
         self._render()

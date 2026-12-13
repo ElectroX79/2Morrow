@@ -5,7 +5,12 @@ from typing import Callable
 
 import flet as ft
 
-ORANGE = "#E8701A"      # MS color (mentor feedback)
+BRAND = "#0033A1"        # Hospital del Mar Research Institute logo blue
+BRAND_MID = "#006CB7"    # web links and secondary actions
+BRAND_DARK = "#004980"   # header/tab pressed state
+BRAND_LIGHT = "#E7F0F9"  # soft blue background
+ACCENT = "#F26A0F"       # Hospital del Mar orange accent
+ORANGE = ACCENT
 ORANGE_DARK = "#B4530C"
 ORANGE_LIGHT = "#FDF0E7"
 INK = "#1D2B36"

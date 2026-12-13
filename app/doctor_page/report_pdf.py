@@ -11,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
-ORANGE, INK, GRAY, BLUE = "#E8701A", "#1D2B36", "#5F6E79", "#2F6DB5"
+ORANGE, INK, GRAY, BLUE = "#F26A0F", "#1D2B36", "#5F6E79", "#006CB7"
 BINS = [(3, "#FDE4D0"), (5, "#F8BB8A"), (7, "#EF8A45"), (9, "#C95A14"), (11, "#7D3405")]
 
 

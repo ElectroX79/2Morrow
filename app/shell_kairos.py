@@ -19,7 +19,7 @@ class ShellKairos:
         if on_logout:
             actions.append(ft.IconButton(ft.Icons.LOGOUT_ROUNDED, icon_color="white", tooltip="Tanca la sessió", on_click=lambda e: on_logout()))
         self.header = ft.Container(
-            bgcolor=K.ORANGE, padding=ft.Padding.symmetric(horizontal=18, vertical=10),
+            bgcolor=K.BRAND, padding=ft.Padding.symmetric(horizontal=18, vertical=10),
             content=ft.Row([ft.Row([ft.Icon(ft.Icons.WB_TWILIGHT_ROUNDED, color="white", size=28),
                                     ft.Column([ft.Text("Kairos", size=20, weight=ft.FontWeight.BOLD, color="white"),
                                                ft.Text(f"{name} · {subtitle}", size=13, color="white")], spacing=0, tight=True)], spacing=10),
@@ -56,10 +56,10 @@ class ShellKairos:
         self.bar.controls = []
         for i, section in enumerate(self.sections):
             active = i == self.index
-            color = K.ORANGE_DARK if active else K.GRAY
+            color = K.BRAND_DARK if active else K.GRAY
             self.bar.controls.append(ft.Container(
                 padding=ft.Padding.symmetric(horizontal=12, vertical=6), border_radius=14,
-                bgcolor=ft.Colors.with_opacity(0.12, K.ORANGE) if active else None, on_click=lambda e, i=i: self._switch_to(i), ink=True,
+                bgcolor=ft.Colors.with_opacity(0.12, K.BRAND) if active else None, on_click=lambda e, i=i: self._switch_to(i), ink=True,
                 content=ft.Column([ft.Icon(section["icon"] if active else section["icon_out"], color=color, size=26),
                                    ft.Text(section["title"], size=13, color=color, weight=ft.FontWeight.BOLD if active else ft.FontWeight.W_500)],
                                   spacing=2, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER)))

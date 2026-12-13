@@ -69,6 +69,8 @@ class ExpensesPatient:
                                              options=[ft.dropdown.Option("Totes")] + [ft.dropdown.Option(c) for c in CATEGORIES],
                                              on_select=self._filter)
         self.root = ft.Container(expand=True, padding=ft.Padding.symmetric(horizontal=24, vertical=20))
+        self.scroll = ft.Column(spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
+        self.root.content = self.scroll
 
     # ---------- actions ----------
     def _choose(self, c: str) -> None:
@@ -264,8 +266,8 @@ class ExpensesPatient:
         except Exception as e:  # noqa: BLE001 - never break the UI
             print(f"Error in expenses: {e}")
             children = [K.title("Les teves despeses"), K.text("No s'han pogut carregar les teves despeses ara mateix.", color=K.GRAY)]
-        self.root.content = ft.Column(children, spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
-        K.refresh(self.root)
+        self.scroll.controls = children
+        K.refresh(self.scroll)
 
     def build(self) -> ft.Control:
         self._render()

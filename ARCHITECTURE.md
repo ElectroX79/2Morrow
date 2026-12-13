@@ -42,6 +42,7 @@ The system operates under a decoupled, client-server, event-oriented architectur
 │   │   ├── onboarding.py             # Patient profile creation/editing
 │   │   ├── morning.py                 # Tomorrow's prediction in words
 │   │   ├── checkin.py              # Daily check-in + 24 h rule + monthly questionnaire
+│   │   ├── voice_checkin.py        # Browser mic + local Vosk -> check-in fields
 │   │   ├── patterns.py               # Own patterns and color calendar
 │   │   ├── my_people.py               # Notes, messages, family members and permissions
 │   │   ├── expenses.py                 # Expense/invoice log, functional impact and dependency
@@ -213,7 +214,7 @@ To guarantee the stability of the system during iterative development, any devel
 
 The app routes by `Users.role` after login and shares the `ShellKairos` visual frame:
 
-- **Patient** (`patient_page/`): first time, `OnboardingPatient` (province, sex, birth year, activities, alert time, permissions). Afterwards, 5 tabs: **Demà**, **Registre**, **Patrons**, **Els meus**, **Despeses**, plus **Perfil** from the header. Language in words, no clinical figures.
+- **Patient** (`patient_page/`): first time, `OnboardingPatient` (province, sex, birth year, activities, alert time, permissions). Afterwards, 5 tabs: **Demà**, **Registre**, **Patrons**, **Els meus**, **Despeses**, plus **Perfil** from the header. Language in words, no clinical figures. The check-in can also be filled by voice and reviewed before saving.
 - **Family member** (`familiar_page/`): **Demà** and **Missatges** tabs. Sees only the prediction/alerts and the notes the patient shares; **never** symptoms, daily records or expenses (enforced by RLS).
 - **MS Unit / Doctor** (`doctor_page/`): **Semàfor**, **Fitxa**, **Informe de visita** and **Predict Demo** tabs. The traffic light summarizes risk and adherence; the record is edited by the unit; the report computes KPIs, charts, automatic summary, questions and a one-page PDF.
 - **Demo mode** (`login_page.py` + `demo_backend.py`): «Try without an account» buttons for Patient, Family member and MS Unit. Uses `DemoDatabase` with 8 patients from the dataset and does not touch Supabase.
@@ -223,6 +224,7 @@ The app routes by `Users.role` after login and shares the `ShellKairos` visual f
 ## 8. Services Layer and Data Flows
 
 - **Daily record:** `CheckInPatient` collects fatigue, sleep, stress and symptoms → `kairos_flows.save_day()` computes the > 24 h symptom rule, saves `registro_diario`, emits `aviso` if applicable and publishes `prevision` for the family.
+- **Voice check-in:** the browser streams PCM16 audio to the server, Vosk transcribes it locally (Catalan model), rule-based extraction fills fatigue, sleep, stress and symptoms, and the patient reviews and confirms before the normal `save_day` flow. Audio is never stored.
 - **Tomorrow's prediction:** `kairos_flows.prediction_for()` reads the records, requests tomorrow's temperature from Open-Meteo (`weather_service.py`, 30 min cache) and calls `kairos_service.tomorrow_prediction()`.
 - **Family:** reads only `prevision`, `aviso` and shared `nota` (RLS). Messages go through the `Mensaje` table.
 - **Patient–unit link:** the patient adds their professional by email from `Perfil › La meva unitat d'EM` (`kairos_data.link_doctor`); the unit sees it in its traffic light without having to search for it.

@@ -20,6 +20,9 @@ class MyPeoplePatient:
         self.app, self.db = app, app.db
         self.uuid: str = app.profile.get("UUID", "")
         self.root = ft.Container(expand=True)
+        self.screen = K.screen()
+        self.root.content = self.screen
+        self.scroll = self.screen.content
         self.message_status = ""
         self.note = ft.TextField(label="Alguna cosa que vulguis recordar d'avui?", hint_text="Ex.: ha vingut la meva germana a dinar", multiline=True,
                                  min_lines=2, max_lines=4, text_size=K.TEXT_SIZE, border_radius=12, bgcolor="white", expand=True)
@@ -129,8 +132,8 @@ class MyPeoplePatient:
         except Exception as e:  # noqa: BLE001 - never break the UI
             print(f"Error in My People: {e}")
             children = [K.title("Els meus"), K.text("No s'ha pogut carregar ara mateix.", color=K.GRAY)]
-        self.root.content = K.screen(*children)
-        K.refresh(self.root)
+        self.scroll.controls = children
+        K.refresh(self.scroll)
 
     def build(self) -> ft.Control:
         self.message_status = ""

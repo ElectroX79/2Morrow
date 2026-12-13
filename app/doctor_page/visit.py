@@ -212,7 +212,7 @@ class VisitDoctor:
             mini("Ratxa més llarga de dies dolents", f"{k.get('racha_mas_larga', 0)} dia" + ("" if k.get("racha_mas_larga") == 1 else "s")),
             mini("Sensibilitat a la calor", num(k.get("sensibilidad_calor"), 1, " punts"), "dies > 28 °C o salt > 6 °C"),
             mini("Son", num(k.get("sueno_media_h"), 1, " h"), f"{num(k.get('noches_menos_6h_pct'), 0, ' %')} nits < 6 h" + (f" · cansament després de dormir poc {num(k.get('cansancio_tras_dormir_poco'))} enfront de {num(k.get('cansancio_tras_dormir_bien'))}" if k.get("cansancio_tras_dormir_poco") is not None else "")),
-            mini("Adherència", num(k.get("adherencia_pct"), 0, " %"), "dies registrats"),
+            mini("Dies registrats", num(k.get("adherencia_pct"), 0, " %"), "del període"),
             mini("Impacte funcional", "—" if k.get("dias_trabajo_perdidos") is None else f"{k['dias_trabajo_perdidos']} dies / {k['planes_cancelados']} plans", "feina perduda / plans cancel·lats"),
         ], wrap=True, spacing=10, run_spacing=10))
         image = lambda b: ft.Image(src=b, fit=ft.BoxFit.CONTAIN) if b else ft.Text("Sense dades suficients.", color=K.GRAY)  # noqa: E731

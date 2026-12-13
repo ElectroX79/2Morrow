@@ -5,16 +5,13 @@ import flet as ft
 
 import theme_kairos as K
 from data_base import DatabaseManager
-from doctor_page.general_manager import DoctorManager
-from familiar_page.general_manager import FamilyManager
 from login_page import LoginPage
-from patient_page.general_manager import PatientManager
 
 
 def main(page: ft.Page) -> None:
     page.title = "Kairos"
     page.theme_mode = ft.ThemeMode.LIGHT
-    page.theme = ft.Theme(color_scheme_seed=K.ORANGE)
+    page.theme = ft.Theme(color_scheme_seed=K.BRAND)
     page.bgcolor = K.BACKGROUND
     page.padding = 0
 
@@ -27,10 +24,16 @@ def main(page: ft.Page) -> None:
         page.controls.clear()
         role = profile.get("role")
         if role == "Paciente":
+            from patient_page.general_manager import PatientManager
+
             view = PatientManager(page, db, profile, on_logout=show_login)
         elif role == "Doctor":
+            from doctor_page.general_manager import DoctorManager
+
             view = DoctorManager(page, db, profile, on_logout=show_login)
         elif role == "Familiar":
+            from familiar_page.general_manager import FamilyManager
+
             view = FamilyManager(page, db, profile, on_logout=show_login)
         else:
             page.add(ft.Text("No trobem el teu perfil a Users. Torna a registrar-te.", size=18), ft.TextButton("Torna", on_click=lambda _: show_login()))

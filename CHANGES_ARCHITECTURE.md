@@ -21,6 +21,26 @@ Technical log of changes relative to `ARCHITECTURE.md` (which is not modified). 
 
 ---
 
+## 2026-12-13 · Voice check-in in the browser (local Vosk)
+
+**Module:** `app/patient_page/voice_checkin.py` (new), `app/patient_page/checkin.py`, `models/vosk-model-small-ca-0.4`, `requirements.txt`.
+
+**Technical justification:** let the patient complete the daily check-in quickly by speaking, while keeping the audio local to the deployment. The server runs on Render, so the microphone must be captured in the browser; `sounddevice` on the server would record the wrong device.
+
+**Change detail:**
+- `voice_checkin.py` registers `flet_audio_recorder` and streams PCM16 audio from the browser to the server.
+- Vosk (`vosk==0.3.45`) transcribes with the Catalan model `models/vosk-model-small-ca-0.4` (moved from `audio_predict/`).
+- Rule-based extraction fills `cansancio`, `horas_sueno`, `nivel_estres`, `sintomas` and emergency signs.
+- The transcript is editable and must be confirmed; the existing `save_day()` flow remains the only writer.
+- The card is shown on the first step of **Registre** as an optional third input method (buttons, keyboard or voice).
+- No audio is written to disk or stored in Supabase.
+- **Local only:** on Render (`RENDER=true`) the card shows a Catalan WIP notice and neither Vosk nor the microphone is loaded, to avoid the memory/scalability cost. Locally it works normally. Override with `VOICE_CHECKIN=1`/`0`.
+- `flet-audio-recorder==1.1.4` and `vosk==0.3.45` added to `requirements.txt`.
+
+**Impact:** no schema or data-contract changes. The voice card is optional; the manual check-in works as before if the microphone, model or dependency is unavailable. Memory: a patient session with Vosk peaks around 430 MB RSS (one recording); concurrent recordings add ~30 MB each. Render's 512 MB plans are not safe for this; use the 2 GB Standard plan or move STT to a separate service.
+
+---
+
 ## 2026-12-12 · Kairos MVP (complete app: patient, family member and MS unit)
 
 ### 1. Schema: `Family-Patient`, `Ficha` and `Mensaje` tables

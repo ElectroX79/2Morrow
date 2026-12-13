@@ -9,6 +9,7 @@ import theme_kairos as K
 from kairos_data import last_event, patient_profile, read_records, save_event
 from kairos_flows import save_day
 from kairos_service import SYMPTOMS, SYMPTOM_LABELS
+from patient_page.voice_checkin import VoiceCheckIn
 from weather_service import today_tomorrow_tmax
 
 QUESTIONS = [
@@ -32,7 +33,20 @@ class CheckInPatient:
     def __init__(self, app) -> None:
         self.app = app
         self.root = ft.Container(expand=True)
+        self.screen = K.screen()
+        self.root.content = self.screen
+        self.scroll = self.screen.content
+        self.voice = VoiceCheckIn(app.page, self._from_voice)
         self._reset()
+
+    def _from_voice(self, fields: dict, _text: str) -> None:
+        """Voice fills the answers and jumps to the first question that is still missing."""
+        self.symptoms |= set(fields.pop("sintomas", []))
+        self.urgency |= set(fields.pop("urgencias", []))
+        self.answers.update(fields)
+        missing = [i for i, q in enumerate(QUESTIONS) if q[0] not in self.answers]
+        self.step = missing[0] if missing else len(QUESTIONS)
+        self._render()
 
     def _reset(self) -> None:
         self.step, self.answers, self.symptoms, self.urgency = 0, {}, set(), set()
@@ -96,7 +110,8 @@ class CheckInPatient:
         buttons = [ft.Row([K.big_button(option, lambda e, v=v: self._answer(field, v), self.answers.get(field) == v)])
                    for option, v in zip(options, values)]
         back = [ft.TextButton("Enrere", icon=ft.Icons.ARROW_BACK_ROUNDED, on_click=lambda e: self._back())] if self.step else []
-        return [self._progress(), K.title(question), *buttons, *back]
+        voice = [self.voice.build()] if self.step == 0 else []
+        return [self._progress(), *voice, K.title(question), *buttons, *back]
 
     def _back(self) -> None:
         self.step = max(0, self.step - 1)
@@ -177,16 +192,17 @@ class CheckInPatient:
             children = self._symptoms_view()
         else:
             children = self._done_view()
-        self.root.content = K.screen(*children)
-        K.refresh(self.root)
+        self.scroll.controls = children
+        K.refresh(self.scroll)
 
     def build(self) -> ft.Control:
         rows = read_records(self.app.db, self.app.profile.get("UUID", ""))
         if self.result is None and rows and rows[-1].get("fecha") == date.today().isoformat() and self.step == 0 and self.mode == "day":
-            self.root.content = K.screen(ft.Row([ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED, color=K.GREEN, size=40), K.title("Avui ja està registrat")]),
-                                         K.text("Si alguna cosa ha canviat (per exemple, un símptoma nou), pots tornar a registrar."),
-                                         ft.Row([K.big_button("Torna a registrar", lambda e: self._render())]),
-                                         ft.Row([K.big_button("Veure el meu pla per a demà", lambda e: self.app.go_to("Demà"), True)]))
+            self.scroll.controls = [ft.Row([ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED, color=K.GREEN, size=40), K.title("Avui ja està registrat")]),
+                                    K.text("Si alguna cosa ha canviat (per exemple, un símptoma nou), pots tornar a registrar."),
+                                    ft.Row([K.big_button("Torna a registrar", lambda e: self._render())]),
+                                    ft.Row([K.big_button("Veure el meu pla per a demà", lambda e: self.app.go_to("Demà"), True)])]
+            K.refresh(self.scroll)
             return self.root
         if self.mode == "thanks" or self.result is not None:
             self._reset()

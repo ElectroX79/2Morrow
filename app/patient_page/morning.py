@@ -23,6 +23,17 @@ class MorningPatient:
         self.app = app
 
     def build(self) -> ft.Control:
+        try:
+            return self._build()
+        except Exception as e:  # noqa: BLE001 - a broken forecast must not break the tab
+            print(f"Error in morning view: {e}")
+            return K.screen(
+                K.title("Demà"),
+                K.text("No hem pogut calcular la previsió ara mateix. Torna-ho a provar d'aquí a una estona."),
+                ft.Row([K.big_button("Torna-ho a provar", lambda e: self.app.go_to("Demà"))]),
+            )
+
+    def _build(self) -> ft.Control:
         db, uuid = self.app.db, self.app.profile.get("UUID", "")
         info = prediction_for(db, uuid)
         prediction, rows, tomorrow_temp = info["pred"], info["filas"], info["t_man"]

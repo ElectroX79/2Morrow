@@ -10,8 +10,8 @@ import matplotlib.dates as mdates  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-ORANGE, BLUE, GRAY, BAND, GRID = "#C24E0C", "#257DE0", "#5F6E79", "#E7E4DF", "#EBE8E3"
-PALETTE = ["#257DE0", "#F47230", "#00B894", "#F2A600", "#EE7FAC"]
+ORANGE, BLUE, GRAY, BAND, GRID = "#C24E0C", "#006CB7", "#5F6E79", "#E7E4DF", "#EBE8E3"
+PALETTE = ["#006CB7", "#F26A0F", "#00B894", "#F2A600", "#EE7FAC"]
 
 
 def _png(fig) -> bytes:

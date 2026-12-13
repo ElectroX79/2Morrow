@@ -70,8 +70,8 @@ class TrafficLightDoctor:
                        ft.Text(SEM_LABELS[r["sem"]], size=12, color=COLORS[r["sem"]] if r["sem"] == "r" else K.GRAY)], spacing=2, width=190),
             ft.Column([ft.Text("Demà", size=11, color=K.GRAY), K.risk_chip(r["riesgo"])], spacing=2, width=130),
             ft.Column([ft.Text("Cansament 14 dies", size=11, color=K.GRAY), _bars(r["fatigue14"])], spacing=2, width=140),
-            ft.Column([ft.Text("Registre 30 d", size=11, color=K.GRAY), ft.Text(f"{r['adherence']:.0f} %" if r["adherence"] is not None else "—", size=15, weight=ft.FontWeight.BOLD)],
-                      spacing=2, width=100),
+            ft.Column([ft.Text("Dies registrats (30 d)", size=11, color=K.GRAY), ft.Text(f"{r['adherence']:.0f} %" if r["adherence"] is not None else "—", size=15, weight=ft.FontWeight.BOLD)],
+                      spacing=2, width=120),
             ft.Column([ft.Text("Desencadenant principal", size=11, color=K.GRAY), ft.Text(r["trigger"], size=13, color=K.INK)], spacing=2, expand=True),
             *actions], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER))
 
@@ -81,8 +81,10 @@ class TrafficLightDoctor:
         rows = self._cache
         since = (date.today() - timedelta(days=1)).isoformat()
         counts = {s: sum(r["sem"] == s for r in rows) for s in "rag"}
+        registered = sum((r.get("last") or "") >= since for r in rows)
+        registered_pct = round(100 * registered / len(rows)) if rows else 0
         figures = [("Pacients", len(rows)), ("Avisos oberts", counts["r"]), ("Risc alt demà", counts["a"]),
-                   ("Van registrar ahir o avui", sum((r.get("last") or "") >= since for r in rows))]
+                   ("Van registrar ahir o avui", f"{registered}/{len(rows)} ({registered_pct} %)")]
         children: list[ft.Control] = [
             K.title("Unitat d'EM · Semàfor de pacients", 24),
             ft.Row([ft.Container(expand=True, bgcolor="white", border_radius=14, padding=14, border=ft.Border(top=ft.BorderSide(4, K.ORANGE)),

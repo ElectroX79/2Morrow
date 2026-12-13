@@ -26,4 +26,8 @@ streamlit
 streamlit-cookies-controller
 
 pathlib
-flet
+flet==1.1.4
+flet-audio-recorder==1.1.4
+
+# veu: transcripció local en català (Vosk) sense API key
+vosk==0.3.45

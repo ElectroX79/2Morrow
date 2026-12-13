@@ -36,6 +36,8 @@ class PatternsPatient:
         self.uuid: str = app.profile.get("UUID", "")
         self.period: int = 30
         self.root = ft.Container(expand=True, padding=ft.Padding.symmetric(horizontal=24, vertical=20))
+        self.scroll = ft.Column(spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
+        self.root.content = self.scroll
 
     def _change_period(self, days: int) -> None:
         self.period = days
@@ -101,8 +103,8 @@ class PatternsPatient:
         except Exception as e:  # noqa: BLE001 - never break the UI
             print(f"Error in patterns: {e}")
             children = [K.title("Els teus patrons"), K.text("No s'han pogut calcular els teus patrons ara mateix.", color=K.GRAY)]
-        self.root.content = ft.Column(children, spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
-        K.refresh(self.root)
+        self.scroll.controls = children
+        K.refresh(self.scroll)
 
     def build(self) -> ft.Control:
         self._render()

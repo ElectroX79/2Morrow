@@ -1,5 +1,7 @@
 """Access screen: login/signup on Supabase or demo mode."""
 import flet as ft
+
+import theme_kairos as K
 from data_base import DatabaseManager
 from enum import Enum
 
@@ -88,7 +90,7 @@ class LoginPage:
         self.button_text = ft.Text("Inicia la sessió", size=15, weight=ft.FontWeight.W_600)
         self.main_button = ft.Button(
             content=self.button_text,
-            bgcolor="#E8701A",
+            bgcolor=K.BRAND,
             color="white",
             width=float("inf"),
             height=48,
@@ -99,7 +101,7 @@ class LoginPage:
         )
 
         self.toggle_mode_button = ft.TextButton(
-            content=ft.Text("No tens compte? Registra't aquí", color="#E8701A", size=13),
+            content=ft.Text("No tens compte? Registra't aquí", color=K.BRAND_MID, size=13),
             on_click=self.toggle_mode,
         )
 
@@ -251,12 +253,12 @@ class LoginPage:
                 spacing=14,
                 controls=[
                     ft.Container(
-                        bgcolor="#FDF0E7",
+                        bgcolor=K.BRAND_LIGHT,
                         padding=14,
                         border_radius=16,
                         content=ft.Icon(
                             ft.Icons.WB_TWILIGHT_ROUNDED,
-                            color="#E8701A",
+                            color=K.BRAND,
                             size=34,
                         ),
                     ),
@@ -290,7 +292,7 @@ class LoginPage:
 
         return ft.Container(
             expand=True,
-            bgcolor="#F6F3EE",
+            bgcolor=K.BACKGROUND,
             alignment=ft.Alignment(0, 0),
             content=ft.Column([login_card], scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                               alignment=ft.MainAxisAlignment.CENTER),

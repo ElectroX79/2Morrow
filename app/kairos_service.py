@@ -164,7 +164,7 @@ def visit_summary(report: dict, name: str = "El pacient") -> list[str]:
     if (k.get("sensibilidad_calor") or 0) > 0.7:
         out.append(f"Sensible a la calor (efecte Uhthoff): +{k['sensibilidad_calor']:.1f} punts en dies > 28 °C o amb salts > 6 °C.")
     if k.get("avisos_acertados_pct") is not None:
-        out.append(f"Fiabilitat: {k['avisos_acertados_pct']:.0f} % dels avisos van acabar en dia dolent; adhesió {k.get('adherencia_pct') or 0:.0f} %"
+        out.append(f"Fiabilitat: {k['avisos_acertados_pct']:.0f} % dels avisos van acabar en dia dolent; dies registrats {k.get('adherencia_pct') or 0:.0f} %"
                    + (" (baixa: llegeix-ho amb cautela)." if (k.get("adherencia_pct") or 0) < 60 else "."))
     if k.get("gasto_eur_mes"):
         out.append(f"Despesa de butxaca: {k['gasto_eur_mes']:.0f} €/mes (referència SEN 583-1.500 €/mes).")
@@ -199,4 +199,4 @@ def answer_question(report: dict, question: str) -> str:
     for keywords, response in topics:
         if any(c in q for c in keywords):
             return response
-    return "Puc respondre sobre: son, calor, avisos, adhesió, despeses, feina, desencadenants, brots, tendència i qüestionaris."
+    return "Puc respondre sobre: son, calor, avisos, registre, despeses, feina, desencadenants, brots, tendència i qüestionaris."
