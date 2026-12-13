@@ -6,13 +6,14 @@ import flet as ft
 import theme_kairos as K
 import re
 import unicodedata
+from datetime import date, datetime
 from pathlib import Path
 
 from doctor_page import visit_charts as G
 from doctor_page.kairos_patients import complete_patient, questionnaires_of
 from doctor_page.report_pdf import generate_pdf
-from kairos_data import doctor_patients
-from kairos_service import answer_question, visit_report, visit_summary
+from kairos_data import doctor_patients, read_clinical_record, save_prediction_review
+from kairos_service import answer_question, tomorrow_prediction, visit_report, visit_summary
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 SUGGESTIONS = ["Com dorm?", "Li afecta la calor?", "Encerten els avisos?", "Quant gasta?"]
@@ -21,6 +22,7 @@ BINS = [(3, "#FDE4D0", "Molt poc"), (5, "#F8BB8A", "Poc"), (7, "#EF8A45", "Una m
 NO_RECORD = "#F1EFEC"
 QUESTIONNAIRES = [("mfis5", "MFIS-5 (0-20, més = més fatiga) · mensual"), ("fss", "FSS (1-7) · mensual"), ("eq5d_vas", "EQ-5D EVA (0-100, més = millor) · cada 3 mesos"),
                   ("barthel", "Barthel (0-100) · cada 3 mesos"), ("hads_d", "HADS depressió (0-21; ≥ 8 possible depressió) · cada 3 mesos")]
+REVIEW_LABELS = {"confirm": "Confirmat", "adjust": "Ajustat", "discard": "Descartat"}
 
 
 def _color(f: float | None) -> str:
@@ -40,10 +42,14 @@ class VisitDoctor:
         self._patients: list[dict] = []
         self.chat: list[tuple[str, str]] = []
         self.question = ft.TextField(label="Pregunta per les dades d'aquest pacient", text_size=15, expand=True, on_submit=self._ask)
+        self.review_note = ft.TextField(label="Nota de la revisió (opcional)", text_size=14, multiline=True, min_lines=1, max_lines=3, expand=True)
+        self.review_status = ""
         self.pdf_status = ""
 
     def select(self, patient_uuid: str | None) -> None:
         self.patient_uuid, self.patient, self.chat, self.pdf_status, self.pdf_url = patient_uuid, None, [], "", None
+        self.review_status = ""
+        self.review_note.value = ""
 
     # ---------- pieces ----------
     @staticmethod
@@ -133,11 +139,68 @@ class VisitDoctor:
             self.question.value = ""
         self._render(recompute=False)
 
+    def _review_card(self) -> ft.Control:
+        prediction = tomorrow_prediction(self.patient.get("filas") or [])
+        risk = prediction.get("riesgo")
+        reviews = (self.patient.get("ficha") or {}).get("prediction_reviews") or []
+        last = reviews[-1] if reviews else None
+        reasons = [m.get("texto") for m in prediction.get("motivos") or [] if m.get("texto")][:3]
+        days = prediction.get("dias_base") or 0
+        confidence = {"baixa": "baixa", "mitjana": "mitjana", "alta": "alta"}.get(prediction.get("confianza") or "", "baixa")
+        margin = prediction.get("margen")
+        meta = f"Basat en {days} dies · confiança {confidence}" + (f" · marge orientatiu ±{margin:.1f}" if margin else "")
+        controls: list[ft.Control] = [
+            ft.Row([K.section("Suggeriment del model per a demà"), K.risk_chip(risk) if risk else K.text("Sense suggeriment", 14, K.GRAY)],
+                   wrap=True, spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            K.text(prediction.get("titulo") or "Sense suggeriment", K.TEXT_LARGE, bold=True),
+            K.text(meta, 13, K.GRAY),
+        ]
+        if reasons:
+            controls.append(K.text("Motius: " + " · ".join(reasons), 14, K.INK))
+        controls += [
+            K.text(prediction.get("disclaimer", "És una estimació orientativa, no un diagnòstic."), 13, K.GRAY),
+            self.review_note,
+            ft.Row([
+                ft.Button("Confirmo", icon=ft.Icons.CHECK_ROUNDED, bgcolor=K.GREEN, color="white",
+                          on_click=lambda e: self._save_review("confirm")),
+                ft.OutlinedButton("Ajusto", icon=ft.Icons.EDIT_ROUNDED, on_click=lambda e: self._save_review("adjust")),
+                ft.TextButton("Descarto", icon=ft.Icons.CLOSE_ROUNDED, on_click=lambda e: self._save_review("discard")),
+            ], wrap=True, spacing=10, run_spacing=10),
+        ]
+        if last:
+            controls.append(K.text(f"Última revisió: {REVIEW_LABELS.get(last.get('decision'), last.get('decision'))} · {last.get('fecha', '')}",
+                                   13, K.GREEN))
+        if self.review_status:
+            controls.append(K.text(self.review_status, 13, K.ORANGE_DARK, True))
+        return K.card(*controls, bg=K.BRAND_LIGHT)
+
+    def _save_review(self, decision: str) -> None:
+        if not self.patient_uuid:
+            return
+        prediction = tomorrow_prediction(self.patient.get("filas") or [])
+        review = {"fecha": date.today().isoformat(), "modelo": prediction.get("modelo"),
+                  "sugerencia": prediction.get("riesgo"), "decision": decision,
+                  "nota": (self.review_note.value or "").strip()[:300], "doctor": self.profile.get("UUID"),
+                  "created_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+        ok = save_prediction_review(self.db, self.patient_uuid, review, self.profile.get("UUID", ""))
+        if ok:
+            self.patient["ficha"] = read_clinical_record(self.db, self.patient_uuid)
+            self.review_note.value = ""
+            self.review_status = "Revisió desada. La unitat en té el registre."
+        else:
+            self.review_status = "No s'ha pogut desar la revisió."
+        self._render(recompute=False)
+
     def _export_pdf(self, _=None) -> None:
         try:
             flat = unicodedata.normalize("NFKD", self.patient["nombre"]).encode("ascii", "ignore").decode().lower()
             slug = re.sub(r"[^a-z0-9]+", "-", flat).strip("-")
-            path = generate_pdf(self.patient["nombre"], self._report, visit_summary(self._report, self.patient["nombre"].split(" ")[0]),
+            summary = visit_summary(self._report, self.patient["nombre"].split(" ")[0])
+            reviews = (self.patient.get("ficha") or {}).get("prediction_reviews") or []
+            if reviews:
+                last = reviews[-1]
+                summary.append(f"Revisió de la unitat: {REVIEW_LABELS.get(last.get('decision'), last.get('decision'))} ({last.get('fecha', '')}).")
+            path = generate_pdf(self.patient["nombre"], self._report, summary,
                                 ASSETS / "informes" / f"informe-{slug}.pdf")
             self.pdf_url = f"/informes/{path.name}"
             self.pdf_status = f"PDF a punt: {path.name}"
@@ -187,7 +250,9 @@ class VisitDoctor:
             self._hero("Tendència", {"mejor": "Millor", "peor": "Pitjor", "igual": "Igual"}.get(trend or "", "—"),
                        f"abans {k['dias_malos_mes_antes']:.1f} dies dolents/mes" if k.get("dias_malos_mes_antes") is not None else "sense període anterior", trend_color),
             self._hero("Desencadenant principal", trigger["label"] if trigger else "Sense un de clar", f"+{trigger['delta']:.1f} punts de cansament" if trigger else ""),
-            self._hero("Despesa de butxaca", f"{expense:.0f} €/mes" if expense else "—", "SEN: 583-1.500 €/mes" if expense else "Encara sense despeses registrades"),
+            self._hero("Despesa de butxaca (últim mes)", f"{expense:.0f} €/mes" if expense else "—",
+                       f"mitjana {k['gasto_media_mes']:.0f} €/mes · SEN 583-1.500 €/mes" if expense and k.get("gasto_media_mes") else
+                       ("SEN: 583-1.500 €/mes" if expense else "Encara sense despeses registrades")),
         ], spacing=10)
         summary = visit_summary(report, self.patient["nombre"].split(" ")[0])
         conversation = [ft.Container(padding=10, border_radius=10, bgcolor="#F1F5F9" if i % 2 == 0 else K.ORANGE_LIGHT,
@@ -218,13 +283,29 @@ class VisitDoctor:
         image = lambda b: ft.Image(src=b, fit=ft.BoxFit.CONTAIN) if b else ft.Text("Sense dades suficients.", color=K.GRAY)  # noqa: E731
         scatter_buttons = ft.Row([K.big_button("Temperatura", lambda e: self._change_scatter("temp"), self.scatter_mode == "temp"),
                                   K.big_button("Son", lambda e: self._change_scatter("sueno"), self.scatter_mode == "sueno")])
-        return [header, heroes, points,
+        more_charts = ft.ExpansionTile(
+            title=ft.Text("Més gràfiques: son, estrès, activitat, símptomes i setmanes", size=13, color=K.GRAY, weight=ft.FontWeight.W_600),
+            controls=[
+                ft.Row([ft.Container(K.card(ft.Text("Son i cansament", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), image(G.sleep_and_fatigue(ch))), expand=True),
+                        ft.Container(K.card(ft.Text("Estrès i cansament", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), image(G.stress_and_fatigue(ch))), expand=True)],
+                       wrap=True, spacing=10, vertical_alignment=ft.CrossAxisAlignment.START),
+                ft.Row([ft.Container(K.card(ft.Text("Activitat i cansament", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), image(G.steps_and_fatigue(ch))), expand=True),
+                        ft.Container(K.card(ft.Text("Càrrega de símptomes", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), image(G.symptom_burden(ch))), expand=True)],
+                       wrap=True, spacing=10, vertical_alignment=ft.CrossAxisAlignment.START),
+                K.card(ft.Text("Dies dolents per setmana", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), image(G.weekly_bad_days(ch))),
+                K.text("Aquestes gràfiques són suport a la visita; no substitueixen el judici clínic.", 13, K.GRAY),
+            ],
+            expanded=False,
+            maintain_state=True,
+        )
+        return [header, heroes, points, self._review_card(),
                 K.card(ft.Text("Calendari de cansament", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), self._calendar(ch)), more,
                 K.card(ft.Text("Cansament i temperatura", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), image(G.fatigue_and_tmax(ch))),
                 ft.Row([ft.Container(K.card(ft.Text("Què passa l'endemà", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), scatter_buttons, image(G.scatter(ch, self.scatter_mode))), expand=True),
                         ft.Container(K.card(ft.Text("Què li fa pujar el cansament", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), self._trigger_bars(ch),
                                                ft.Text("Van encertar els avisos?", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), self._matrix(ch, k)), expand=True)],
                        vertical_alignment=ft.CrossAxisAlignment.START),
+                more_charts,
                 ft.Row([ft.Container(K.card(ft.Text("Despesa de butxaca per mes", size=13, color=K.GRAY, weight=ft.FontWeight.W_600),
                                                image(G.monthly_expense(ch)) if ch.get("gasto_mensual") else ft.Text("Encara sense despeses registrades (pestanya Despeses). Referència SEN: 7.000-18.000 €/any.", color=K.GRAY)), expand=True),
                         ft.Container(K.card(ft.Text("Qüestionaris", size=13, color=K.GRAY, weight=ft.FontWeight.W_600), self._questionnaires(k),

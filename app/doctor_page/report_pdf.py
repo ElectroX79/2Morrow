@@ -31,7 +31,7 @@ def generate_pdf(name: str, report: dict, summary: list[str], path: Path) -> Pat
         figures = [("Dies dolents/mes", f"{k.get('dias_malos_mes', 0):.1f}"),
                    ("Tendència", {"mejor": "Millor", "peor": "Pitjor", "igual": "Igual"}.get(k.get("tendencia") or "", "—")),
                    ("Desencadenant", trigger["label"] if trigger else "Sense un de clar"),
-                   ("Despesa/mes", f"{k['gasto_eur_mes']:.0f} €" if k.get("gasto_eur_mes") else "—")]
+                   ("Despesa últim mes", f"{k['gasto_eur_mes']:.0f} €" if k.get("gasto_eur_mes") else "—")]
         for i, (t, v) in enumerate(figures):
             x = 0.06 + i * 0.225
             fig.patches.append(plt.Rectangle((x, 0.855), 0.21, 0.07, transform=fig.transFigure, facecolor="#FAF8F5", edgecolor=ORANGE, lw=1))

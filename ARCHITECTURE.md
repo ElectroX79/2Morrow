@@ -37,6 +37,7 @@ The system operates under a decoupled, client-server, event-oriented architectur
 │   ├── weather_service.py            # Open-Meteo by province (Barcelona, Girona, Lleida, Tarragona)
 │   ├── predict_service.py            # Inference of the 7-day flare model (Predict Demo tab)
 │   ├── assets/informes/              # Generated PDFs (ignored by git, served at /informes/...)
+│   ├── assets/kai/                   # Kai mascot: login and risk-state cards (served at /kai/...)
 │   ├── patient_page/
 │   │   ├── general_manager.py        # Patient role navigation (5 tabs + Profile)
 │   │   ├── onboarding.py             # Patient profile creation/editing
@@ -269,12 +270,14 @@ It is regenerated with `python prediction_models/train_fatigue.py`.
 
 ### 9.3 `kairos_service` Contract (inference and presentation)
 
-- `tomorrow_prediction(rows, tomorrow_temp=None) -> dict` → `{"cansancio", "energia", "riesgo", "titulo", "frase", "motivos": [{"texto", "sube"}], "consejos", "aviso_24h"}`.
+- `tomorrow_prediction(rows, tomorrow_temp=None) -> dict` → `{"cansancio", "energia", "riesgo", "titulo", "frase", "motivos": [{"texto", "sube"}], "consejos", "aviso_24h", "modelo", "dias_base", "confianza", "margen", "disclaimer"}`. `confianza` is `baixa`/`mitjana`/`alta`; `margen` is the validation MAE used as an orientation margin, not a statistical interval.
 - `alert_history(rows) -> list[dict]` → `[{"fecha", "risk"}]` (what the model would have warned each day).
 - `visit_report(rows, period_days=90, **extra) -> dict` → output of `kpis.visit_kpis`.
 - `symptoms_24h(today, yesterday) -> int` → clinical persistence rule.
 - `visit_summary(report, name) -> list[str]` and `answer_question(report, question) -> str` → summary and rule-based assistant, without external AI.
 - `demo_rows()` / `demo_patients()` → sample data from `datasets_void/dataset_kairos.csv`.
+- **Professional review:** the visit tab shows the model suggestion, confidence, margin and reasons. The unit can confirm, adjust or discard it with a note. Reviews are appended to `Ficha.data.prediction_reviews` (jsonb, no migration) and appear in the visit report and PDF. The model proposes; the unit decides.
+- **Extra charts:** sleep, stress, activity, symptom burden and bad days per week, built from `charts.series` in `visit_report`. They are support material for the visit, not a diagnosis.
 
 ### 9.4 7-day flare model (`ment_phys_fatigue.py` + `predict_service.py`)
 

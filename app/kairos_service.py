@@ -17,6 +17,7 @@ from prediction_models import fatigue_model, kpis  # noqa: E402
 
 PKL = ROOT / "models_artifacts" / "modelo_cansancio_manana.pkl"
 DEMO_CSV = ROOT / "datasets_void" / "dataset_kairos.csv"
+MODEL_VERSION = "fatigue-1d-v1"
 SYMPTOMS = fatigue_model.SYMPTOMS
 SYMPTOM_LABELS = {"vision_borrosa": "Visió borrosa", "dolor_ocular": "Dolor a l'ull", "diplopia": "Visió doble",
                   "parestesias": "Formigueig", "debilidad_motora": "Debilitat", "mareo_inestabilidad": "Mareig",
@@ -69,7 +70,9 @@ def tomorrow_prediction(rows: list[dict], tomorrow_temp: float | None = None) ->
     """Prediction for the patient: words, not numbers (energy is only used to draw the bar)."""
     if not rows:
         return {"titulo": "Encara no hi ha registres", "frase": "Registra com estàs avui i demà et direm com pinta.",
-                "riesgo": None, "energia": None, "cansancio": None, "motivos": [], "consejos": [], "aviso_24h": False}
+                "riesgo": None, "energia": None, "cansancio": None, "motivos": [], "consejos": [], "aviso_24h": False,
+                "modelo": MODEL_VERSION, "dias_base": 0, "confianza": "baixa", "margen": None,
+                "disclaimer": "És una estimació orientativa, no un diagnòstic."}
     df = fatigue_model.build_dataset(rows)
     day = df.iloc[-1].to_dict()
     if tomorrow_temp is not None:
@@ -78,7 +81,11 @@ def tomorrow_prediction(rows: list[dict], tomorrow_temp: float | None = None) ->
     elif pd.isna(day.get("temperatura_manana")):
         day["temperatura_manana"] = day.get("temperatura_c")
         day["subida_temp_manana"] = 0.0
-    p = fatigue_model.predict(_bundle(), day)
+    bundle = _bundle()
+    p = fatigue_model.predict(bundle, day)
+    days = len(rows)
+    confidence = "baixa" if days < 7 else "mitjana" if days < 21 else "alta"
+    margin = (bundle.get("metrics") or {}).get("mae")
     headline = {"alto": "Demà pot ser un dia dur", "medio": "Demà, energia justa", "bajo": "Demà pinta bé"}[p["risk"]]
     reasons, tips = [], []
     for r in p["reasons"]:
@@ -94,7 +101,9 @@ def tomorrow_prediction(rows: list[dict], tomorrow_temp: float | None = None) ->
     phrase = "Tens símptomes que duren més de 24 hores: truca a la teva infermera de referència." if alert else \
         ("Pel que ens has explicat: " + " i ".join(m["texto"].lower() for m in ([m for m in reasons if m["sube"]] or reasons)[:2]) + ".") if reasons else ""
     return {"cansancio": p["fatigue"], "energia": p["energy"], "riesgo": p["risk"], "titulo": headline, "frase": phrase,
-            "motivos": reasons, "consejos": tips[:3], "aviso_24h": alert}
+            "motivos": reasons, "consejos": tips[:3], "aviso_24h": alert,
+            "modelo": MODEL_VERSION, "dias_base": days, "confianza": confidence, "margen": margin,
+            "disclaimer": "És una estimació orientativa, no un diagnòstic."}
 
 
 def alert_history(rows: list[dict]) -> list[dict]:
@@ -167,7 +176,7 @@ def visit_summary(report: dict, name: str = "El pacient") -> list[str]:
         out.append(f"Fiabilitat: {k['avisos_acertados_pct']:.0f} % dels avisos van acabar en dia dolent; dies registrats {k.get('adherencia_pct') or 0:.0f} %"
                    + (" (baixa: llegeix-ho amb cautela)." if (k.get("adherencia_pct") or 0) < 60 else "."))
     if k.get("gasto_eur_mes"):
-        out.append(f"Despesa de butxaca: {k['gasto_eur_mes']:.0f} €/mes (referència SEN 583-1.500 €/mes).")
+        out.append(f"Despesa de butxaca (últim mes): {k['gasto_eur_mes']:.0f} €/mes (referència SEN 583-1.500 €/mes).")
     return out
 
 
@@ -187,7 +196,7 @@ def answer_question(report: dict, question: str) -> str:
         (("avís", "avis", "alerta", "fiab", "encert"), f"{f(k.get('avisos_acertados_pct'), 0)} % dels avisos de risc alt van acabar en dia dolent i "
                                                        f"{f(k.get('dias_malos_sin_aviso_pct'), 0)} % dels dies dolents no van tenir avís."),
         (("adher", "registr"), f"Ha registrat el {f(k.get('adherencia_pct'), 0)} % dels dies del període."),
-        (("despesa", "despes", "gast", "cost", "diners", "euro", "€"), f"Despesa de butxaca: {f(k.get('gasto_eur_mes'), 0)} €/mes. Per categoria: "
+        (("despesa", "despes", "gast", "cost", "diners", "euro", "€"), f"Despesa de butxaca (últim mes): {f(k.get('gasto_eur_mes'), 0)} €/mes. Per categoria: "
                                                      + (", ".join(f"{c} {v:.0f} €" for c, v in (k.get('gasto_por_categoria') or {}).items()) or "sense dades") + "."),
         (("treball", "feina", "pla", "funcional"), f"Dies de feina perduts: {k.get('dias_trabajo_perdidos') if k.get('dias_trabajo_perdidos') is not None else '—'}; "
                                                     f"plans cancel·lats: {k.get('planes_cancelados') if k.get('planes_cancelados') is not None else '—'}."),

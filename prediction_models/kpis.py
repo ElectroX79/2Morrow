@@ -89,12 +89,14 @@ def visit_kpis(days: list[dict], end_date: str | None = None, period_days: int =
 
     fu = _in(pd.DataFrame(functional or []), start, end)
     ex = _in(pd.DataFrame(expenses or []), start, end)
-    cost_rows, cost_month, by_cat = [], None, {}
+    cost_rows, cost_month, cost_avg, by_cat = [], None, None, {}
     if not ex.empty:
         ex = ex.assign(mes=ex.fecha.str[:7])
         pv = ex.pivot_table(index="mes", columns="categoria", values="importe_eur", aggfunc="sum").fillna(0)
         cost_rows = [{"mes": m, **{c: _f(v) for c, v in r.items()}} for m, r in pv.iterrows()]
-        cost_month = _f(pv.sum(axis=1).mean())
+        totals = pv.sum(axis=1).sort_index()
+        cost_month = _f(totals.iloc[-1]) if len(totals) else None
+        cost_avg = _f(totals.mean()) if len(totals) else None
         by_cat = {c: _f(v) for c, v in pv.mean().sort_values(ascending=False).items()}
     q_last: dict[str, dict] = {}
     qs = pd.DataFrame(questionnaires or [])
@@ -119,10 +121,14 @@ def visit_kpis(days: list[dict], end_date: str | None = None, period_days: int =
             "adherencia_pct": _f(100 * logged.sum() / len(current)),
             "dias_trabajo_perdidos": int(fu.get("trabajo_perdido", pd.Series(dtype=float)).fillna(0).sum()) if not fu.empty else None,
             "planes_cancelados": int(fu.get("planes_cancelados", pd.Series(dtype=float)).fillna(0).sum()) if not fu.empty else None,
-            "gasto_eur_mes": cost_month, "gasto_por_categoria": by_cat, "rango_sen_eur_mes": list(SEN_EUR_MONTH),
+            "gasto_eur_mes": cost_month, "gasto_media_mes": cost_avg, "gasto_por_categoria": by_cat, "rango_sen_eur_mes": list(SEN_EUR_MONTH),
             "cuestionarios": q_last}
 
     charts = {
+        "series": [{"fecha": d, "cansancio": _f(f), "horas_sueno": _f(s), "nivel_estres": _f(e),
+                    "variacion_pasos_pct": _f(p), "n_sintomas": int(n) if n == n else 0}
+                   for d, f, s, e, p, n in zip(current.fecha, current.cansancio, current.horas_sueno,
+                                               current.nivel_estres, current.variacion_pasos_pct, current.n_sintomas)],
         "calendario": [{"fecha": d, "cansancio": _f(f), "aviso": alert_day.get(d)} for d, f in zip(current.fecha, current.cansancio)],
         "cansancio_y_tmax": [{"fecha": d, "cansancio": _f(f), "tmax": _f(t), "salto_brusco": bool(abs(j) > JUMP) if j == j else False}
                              for d, f, t, j in zip(current.fecha, current.cansancio, current.temperatura_c, current.jump)],

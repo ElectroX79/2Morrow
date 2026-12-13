@@ -191,6 +191,15 @@ def save_clinical_record(db: DatabaseManager, patient_id: str, data: dict, docto
         return False
 
 
+def save_prediction_review(db: DatabaseManager, patient_id: str, review: dict, doctor_id: str) -> bool:
+    """Store a professional review of a model suggestion inside Ficha.data (jsonb, no migration)."""
+    record = read_clinical_record(db, patient_id)
+    reviews = list(record.get("prediction_reviews") or [])
+    reviews.append(review)
+    record["prediction_reviews"] = reviews[-30:]
+    return save_clinical_record(db, patient_id, record, doctor_id)
+
+
 # ---------------------------------------------------------------- messages
 def messages(db: DatabaseManager, uuid: str) -> list[dict]:
     try:

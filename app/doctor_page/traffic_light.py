@@ -11,7 +11,7 @@ from kairos_data import unlink_patient
 from kairos_service import tomorrow_prediction, visit_report
 
 COLORS = {"r": K.RED, "a": K.AMBER, "g": K.GREEN}
-SEM_LABELS = {"r": "Símptomes > 24 h: trucar", "a": "Risc alt demà", "g": "Estable"}
+SEM_LABELS = {"r": "Símptomes > 24 h: trucar", "a": "Risc estimat alt demà", "g": "Estimat estable"}
 ORDER = {"r": 0, "a": 1, "g": 2}
 
 
@@ -28,9 +28,10 @@ def patient_summary(p: dict) -> dict:
     urgent = any(a.get("tipo") == "urgencia" and a.get("fecha", "") >= (date.today() - timedelta(days=1)).isoformat() for a in p.get("avisos", []))
     light = "r" if urgent or (recent and int(last.get("sintomas_persisten_24h") or 0)) else "a" if prediction.get("riesgo") == "alto" else "g"
     report = visit_report(rows, period_days=30) if rows else {"kpis": {}}
+    reviews = (p.get("ficha") or {}).get("prediction_reviews") or []
     return {**p, "sem": light, "riesgo": prediction.get("riesgo"), "fatigue14": [float(f.get("cansancio") or 0) for f in rows[-14:]],
             "adherence": report["kpis"].get("adherencia_pct"), "trigger": (report["kpis"].get("disparador_principal") or {}).get("label", "—"),
-            "last": last.get("fecha")}
+            "last": last.get("fecha"), "review": reviews[-1] if reviews else None}
 
 
 class TrafficLightDoctor:
@@ -68,7 +69,8 @@ class TrafficLightDoctor:
             ft.Container(width=18, height=18, border_radius=9, bgcolor=COLORS[r["sem"]], tooltip=SEM_LABELS[r["sem"]]),
             ft.Column([ft.Text(r["nombre"], size=16, weight=ft.FontWeight.BOLD, color=K.INK),
                        ft.Text(SEM_LABELS[r["sem"]], size=12, color=COLORS[r["sem"]] if r["sem"] == "r" else K.GRAY)], spacing=2, width=190),
-            ft.Column([ft.Text("Demà", size=11, color=K.GRAY), K.risk_chip(r["riesgo"])], spacing=2, width=130),
+            ft.Column([ft.Text("Demà (estimat)", size=11, color=K.GRAY), K.risk_chip(r["riesgo"]),
+                       *([ft.Text("Revisat per la unitat", size=11, color=K.GREEN)] if r.get("review") else [])], spacing=2, width=140),
             ft.Column([ft.Text("Cansament 14 dies", size=11, color=K.GRAY), _bars(r["fatigue14"])], spacing=2, width=140),
             ft.Column([ft.Text("Dies registrats (30 d)", size=11, color=K.GRAY), ft.Text(f"{r['adherence']:.0f} %" if r["adherence"] is not None else "—", size=15, weight=ft.FontWeight.BOLD)],
                       spacing=2, width=120),

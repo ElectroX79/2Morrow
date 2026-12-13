@@ -41,6 +41,56 @@ Technical log of changes relative to `ARCHITECTURE.md` (which is not modified). 
 
 ---
 
+## 2026-12-13 · Kai mascot in login and Tomorrow
+
+**Module:** `app/assets/kai/` (new), `app/login_page.py`, `app/patient_page/morning.py`.
+
+**Technical justification:** give the product a recognizable, friendly identity and make the risk state visible at a glance without adding new data.
+
+**Change detail:**
+- `kai_front.png` replaces the generic icon on the login card.
+- Tomorrow shows `state_green.png`, `state_amber.png` or `state_red.png` next to the prediction, mapped from `riesgo` (`bajo`/`medio`/`alto`).
+- The state cards come from `kai_estats_animic.png`; the outer margin is transparent and the inner card is preserved.
+- Images are served by Flet from `app/assets/` at `/kai/...`.
+
+**Impact:** no data or schema changes. Adds ~340 KB of static assets.
+
+---
+
+## 2026-12-13 · Prediction uncertainty, professional review and extra charts
+
+**Module:** `app/kairos_service.py`, `app/doctor_page/visit.py`, `app/doctor_page/visit_charts.py`, `app/doctor_page/traffic_light.py`, `app/kairos_data.py`, `prediction_models/kpis.py`.
+
+**Technical justification:** avoid overconfident predictions. The model must present itself as an estimate, explain the reasons and let the professional make the final decision. The unit also needs more visual support during the visit.
+
+**Change detail:**
+- `tomorrow_prediction()` adds `modelo`, `dias_base`, `confianza` (`baixa`/`mitjana`/`alta`), `margen` (validation MAE) and `disclaimer`.
+- The visit tab shows a review card: suggestion, risk chip, reasons, confidence, margin, disclaimer and **Confirmo / Ajusto / Descarto** plus an optional note.
+- Reviews are appended to `Ficha.data.prediction_reviews` through `save_prediction_review()`; no new table or migration. The last review is shown in the traffic light and the PDF summary.
+- The traffic light now labels the model output as “Risc estimat” and shows whether the unit has reviewed it.
+- New professional charts: sleep, stress, activity, symptom burden and bad days per week, built from the new `charts.series` in `visit_report`.
+- The Predict Demo badge now says “Risc estimat” and shows a non-diagnostic disclaimer.
+
+**Impact:** no schema, RLS or data-contract changes. `Ficha.data` remains backward compatible because the new key is optional.
+
+---
+
+## 2026-12-13 · Realistic demo adherence and dynamic expenses
+
+**Module:** `app/demo_backend.py`, `app/patient_page/expenses.py`, `prediction_models/kpis.py`, `app/doctor_page/visit.py`, `app/doctor_page/report_pdf.py`.
+
+**Technical justification:** the demo showed 100 % adherence for every patient and monthly expenses that looked static. The professional also needed the current month's out-of-pocket cost instead of a period average.
+
+**Change detail:**
+- Demo check-ins now skip deterministic days per patient (adherence ~83-90 %), and some patients do not record the last one or two days. The red patient keeps the last two days so the traffic light still demonstrates the urgent case.
+- Demo expenses now span six months with variable amounts, categories and gaps, so the monthly evolution looks real.
+- Expenses tab: dynamic headline by period, current month vs previous month with percentage change, monthly average, average per movement, and a six-month bar evolution.
+- Doctor report: `gasto_eur_mes` is now the **latest month**; `gasto_media_mes` is added for the period average.
+
+**Impact:** no schema or data-contract changes. Existing stored values remain compatible.
+
+---
+
 ## 2026-12-12 · Kairos MVP (complete app: patient, family member and MS unit)
 
 ### 1. Schema: `Family-Patient`, `Ficha` and `Mensaje` tables

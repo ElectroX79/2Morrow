@@ -38,8 +38,9 @@ Criterio de triage:
 - [ ] **Calendario clicable en “Patrons”.** Hoy cada celda solo tiene tooltip. Al pulsar, mostrar el detalle
   del día. **Decisión:** ¿solo el registro propio (cansancio, sueño, síntomas) o también notas compartidas?
   No existen notas médicas por día; no inventarlas.
-- [ ] **Textos de “Despeses”.** “Aquest mes” y “Últims 30 dies” son métricas distintas y correctas; aclarar
-  el texto para que no parezcan un bug. No cambiar la lógica.
+- [x] **Despeses dinámicas.** El resumen ahora distingue mes actual, mes anterior, media mensual y total;
+  añade comparación porcentual, media por movimiento y evolución de los últimos seis meses. El informe médico
+  usa el gasto del último mes y la media del periodo. La demo genera seis meses de gastos variables.
 - [ ] **Feedback de impacto.** Los botones “Faltar a la feina” / “Cancel·lar un pla” ya guardan y ya salen en
   el informe médico. Falta confirmación visible e historial para el paciente. No rehacer la persistencia.
 - [ ] **Referencia SEN.** Ya está etiquetada como referencia de la Sociedad Española de Neurología. Mantener

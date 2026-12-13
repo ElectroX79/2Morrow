@@ -19,7 +19,7 @@ BACKGROUND = "#F6F3EE"
 GREEN, AMBER, RED = "#2A9D8F", "#E9A23B", "#C0392B"
 RISK_COLOR = {"bajo": GREEN, "medio": AMBER, "alto": RED}
 RISK_INK = {"bajo": "#1E6E64", "medio": "#8A5A12", "alto": "#962D22"}  # dark text, readable on light backgrounds
-RISK_TEXT = {"bajo": "Risc baix", "medio": "Risc mitjà", "alto": "Risc alt"}
+RISK_TEXT = {"bajo": "Risc estimat baix", "medio": "Risc estimat mitjà", "alto": "Risc estimat alt"}
 # Large type for patients (eyesight and hands): minimum 18 px and 60 px buttons
 TEXT_SIZE, TEXT_LARGE, TEXT_TITLE = 18, 22, 28
 BUTTON_HEIGHT = 60

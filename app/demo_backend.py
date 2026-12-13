@@ -183,7 +183,16 @@ class DemoDatabase(DatabaseManager):
                 for row in rows[-2:]:
                     row["parestesias"] = 1
                 rows[-1]["sintomas_persisten_24h"] = 1
-            for row in rows:
+            for day_index, row in enumerate(rows):
+                # Realistic adherence: most patients skip some days; the red patient keeps the last two.
+                skip_every = 12 if i == 0 else 6 + (i % 5)
+                skipped = day_index % skip_every == (i * 3) % skip_every
+                if i == 1 and day_index >= len(rows) - 2:
+                    skipped = False
+                if i in (2, 4, 6, 7) and day_index >= len(rows) - (1 + i % 2):
+                    skipped = True
+                if skipped:
+                    continue
                 dt = datetime.fromisoformat(row["fecha"]).replace(hour=20, tzinfo=today.tzinfo)
                 data = {k: v for k, v in row.items() if k not in ("paciente_id",)}
                 s["LogPatient"].append({"UUID": uuid, "datetime": dt.isoformat(), "event_type": "registro_diario", "data": data})
@@ -203,12 +212,18 @@ class DemoDatabase(DatabaseManager):
                 ("Fisioteràpia", 45, "Sessió de fisioteràpia", True),
                 ("Farmàcia", 12, "Medicació", True),
                 ("Ajuda a casa", 60, "Ajuda per a la neteja", True),
-                ("Aire condicionat", 35, "Factura de la llum", True)]
-        for d in range(0, 88, 3):
-            c, amount, concept, invoice = cats[d % len(cats)]
+                ("Aire condicionat", 35, "Factura de la llum", True),
+                ("Psicologia", 55, "Sessió de psicologia", True),
+                ("Adaptar la casa", 120, "Adaptació del bany", True)]
+        for d in range(0, 180, 2):
+            month_index = d // 30
+            if (d + month_index * 4) % 9 == 0:
+                continue
+            c, amount, concept, invoice = cats[(d // 2 + month_index) % len(cats)]
+            amount = amount + (d % 9) * 4 + month_index * 7
             dt = today - timedelta(days=d, hours=2, microseconds=next(clock))
             s["LogPatient"].append({"UUID": marta, "datetime": dt.isoformat(), "event_type": "gasto",
-                                    "data": {"fecha": dt.date().isoformat(), "categoria": c, "importe_eur": amount + (d % 7) * 3,
+                                    "data": {"fecha": dt.date().isoformat(), "categoria": c, "importe_eur": amount,
                                              "concepto": concept, "factura": invoice}})
             if d % 9 == 0:
                 s["LogPatient"].append({"UUID": marta, "datetime": (dt - timedelta(minutes=5)).isoformat(), "event_type": "impacto",

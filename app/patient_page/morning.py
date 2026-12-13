@@ -12,6 +12,7 @@ from kairos_flows import prediction_for
 DAYS = ["dilluns", "dimarts", "dimecres", "dijous", "divendres", "dissabte", "diumenge"]
 MONTHS = ["gener", "febrer", "març", "abril", "maig", "juny", "juliol", "agost", "setembre", "octubre", "novembre", "desembre"]
 UNIT_PHONE = "932 483 000"  # Hospital del Mar switchboard; in production, the patient's unit number
+RISK_IMAGE = {"bajo": "kai/state_green.png", "medio": "kai/state_amber.png", "alto": "kai/state_red.png"}
 
 
 def long_date(d: date) -> str:
@@ -66,9 +67,18 @@ class MorningPatient:
                           ft.Text("La teva bateria per a demà", size=K.TEXT_SIZE, weight=ft.FontWeight.BOLD,
                                   color=K.RISK_INK.get(prediction.get("riesgo") or "", K.INK))]),
                   ft.ProgressBar(value=prediction["energia"] / 100, color=color, bgcolor="#ECEAE6", height=16, border_radius=8)] if prediction.get("energia") is not None else []
-        children.append(K.card(header, K.title(prediction["titulo"]), *energy,
-                               K.risk_chip(prediction.get("riesgo")) if prediction.get("riesgo") else ft.Container(),
-                               K.text(prediction.get("frase", ""), K.TEXT_LARGE), bg=K.ORANGE_LIGHT))
+        risk = prediction.get("riesgo")
+        state_image = RISK_IMAGE.get(risk or "")
+        mascot = (ft.Image(src=state_image, width=120, height=218, fit=ft.BoxFit.CONTAIN, semantics_label="Kai")
+                  if state_image else None)
+        body = ft.Column([
+            K.title(prediction["titulo"]),
+            *energy,
+            K.risk_chip(risk) if risk else ft.Container(),
+            K.text(prediction.get("frase", ""), K.TEXT_LARGE),
+        ], spacing=10, tight=True, expand=True)
+        children.append(K.card(header, ft.Row([body, mascot], spacing=14, vertical_alignment=ft.CrossAxisAlignment.START) if mascot else body,
+                               bg=K.ORANGE_LIGHT))
         if prediction.get("motivos"):
             children.append(K.card(K.section("Per què?"), *[
                 ft.Row([ft.Icon(ft.Icons.ARROW_UPWARD_ROUNDED if reason["sube"] else ft.Icons.ARROW_DOWNWARD_ROUNDED,
@@ -77,5 +87,7 @@ class MorningPatient:
         if prediction.get("consejos"):
             children.append(K.card(K.section("El teu pla per a demà"), *[
                 ft.Row([ft.Icon(ft.Icons.CHECK_ROUNDED, color=K.ORANGE), ft.Text(tip, size=K.TEXT_SIZE, color=K.INK, expand=True)]) for tip in prediction["consejos"]]))
-        children.append(K.text("Kairos no diagnostica: t'ajuda a repartir la teva energia. Si tens dubtes, truca a la teva unitat.", 14, K.GRAY))
+        confidence = {"baixa": "baixa", "mitjana": "mitjana", "alta": "alta"}.get(prediction.get("confianza") or "", "baixa")
+        days = prediction.get("dias_base") or 0
+        children.append(K.text(f"Kairos no diagnostica: t'ajuda a repartir la teva energia. Estimació basada en {days} dies · confiança {confidence}. Si tens dubtes, truca a la teva unitat.", 14, K.GRAY))
         return K.screen(*children)

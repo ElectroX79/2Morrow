@@ -252,15 +252,12 @@ class LoginPage:
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=14,
                 controls=[
-                    ft.Container(
-                        bgcolor=K.BRAND_LIGHT,
-                        padding=14,
-                        border_radius=16,
-                        content=ft.Icon(
-                            ft.Icons.WB_TWILIGHT_ROUNDED,
-                            color=K.BRAND,
-                            size=34,
-                        ),
+                    ft.Image(
+                        src="kai/kai_front.png",
+                        width=120,
+                        height=156,
+                        fit=ft.BoxFit.CONTAIN,
+                        semantics_label="Kai, la mascota de Kairos",
                     ),
                     ft.Column(
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,

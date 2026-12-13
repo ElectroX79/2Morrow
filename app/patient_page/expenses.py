@@ -42,7 +42,7 @@ def _month(value: str) -> str:
 
 
 def _mini(t: str, value: float) -> ft.Container:
-    return ft.Container(expand=True, padding=12, bgcolor="white", border_radius=12,
+    return ft.Container(width=150, padding=12, bgcolor="white", border_radius=12,
                         content=ft.Column([ft.Text(t, size=12, color=K.GRAY),
                                            ft.Text(_eur(value), size=20, weight=ft.FontWeight.BOLD, color=K.INK)],
                                           spacing=2, tight=True))
@@ -175,19 +175,42 @@ class ExpensesPatient:
                 ft.Text(_eur(value), size=14, weight=ft.FontWeight.W_600, color=K.INK, width=88)], spacing=8))
         return rows
 
+    def _monthly_bars(self, monthly: dict[str, float], current_key: str) -> ft.Control:
+        keys = sorted(monthly)[-6:]
+        if not keys:
+            return K.text("Encara no hi ha prou mesos per veure l'evolució.", 14, K.GRAY)
+        top = max(monthly[k] for k in keys) or 1
+        bars = []
+        for key in keys:
+            value = monthly[key]
+            day = date.fromisoformat(f"{key}-01")
+            bars.append(ft.Column([
+                ft.Text(_eur(value), size=10, color=K.GRAY),
+                ft.Container(width=26, height=max(6, 84 * value / top), border_radius=6,
+                             bgcolor=K.ORANGE if key == current_key else K.BRAND),
+                ft.Text(MONTHS[day.month - 1][:3], size=11, color=K.GRAY),
+            ], spacing=4, horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+        return ft.Row(bars, alignment=ft.MainAxisAlignment.SPACE_AROUND, vertical_alignment=ft.CrossAxisAlignment.END, spacing=8)
+
     def _content(self) -> list[ft.Control]:
         expenses = read_events(self.db, self.uuid, "gasto")
         today = date.today()
-        month_start = today.replace(day=1).isoformat()
-        from_30 = (today - timedelta(days=29)).isoformat()
         since = self._from_date()
         selected = [g for g in expenses if (not since or str(g.get("fecha", "")) >= since)
                     and (self.category_filter == "Totes" or g.get("categoria") == self.category_filter)
                     and (not self.only_invoice or g.get("factura"))]
         selected.sort(key=lambda g: (str(g.get("fecha", "")), str(g.get("_dt", ""))), reverse=True)
         total = sum(float(g.get("importe_eur") or 0) for g in selected)
-        month_total = sum(float(g.get("importe_eur") or 0) for g in expenses if str(g.get("fecha", "")) >= month_start)
-        last30_total = sum(float(g.get("importe_eur") or 0) for g in expenses if str(g.get("fecha", "")) >= from_30)
+        monthly: dict[str, float] = {}
+        for g in expenses:
+            key = str(g.get("fecha", ""))[:7]
+            if len(key) == 7:
+                monthly[key] = monthly.get(key, 0.0) + float(g.get("importe_eur") or 0)
+        current_key = today.strftime("%Y-%m")
+        previous_key = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+        month_total = monthly.get(current_key, 0.0)
+        previous_total = monthly.get(previous_key, 0.0)
+        average_month = sum(monthly.values()) / len(monthly) if monthly else 0.0
         total_all = sum(float(g.get("importe_eur") or 0) for g in expenses)
         with_invoice = sum(float(g.get("importe_eur") or 0) for g in selected if g.get("factura"))
         by_category: dict[str, float] = {}
@@ -195,16 +218,30 @@ class ExpensesPatient:
             cat = str(g.get("categoria") or "Altres")
             by_category[cat] = by_category.get(cat, 0.0) + float(g.get("importe_eur") or 0)
 
+        headline = {"month": "Aquest mes has gastat (fins avui)", "90": "En els últims 90 dies has gastat", "all": "En total has gastat"}.get(self.period, "Has gastat")
+        if self.category_filter != "Totes" or self.only_invoice:
+            headline = "Amb els filtres triats has gastat"
+        comparison: list[ft.Control] = []
+        if previous_total > 0:
+            change = month_total - previous_total
+            pct = change / previous_total * 100
+            color = K.GREEN if change <= 0 else K.RED
+            comparison.append(K.text(f"{change:+.0f} € respecte al mes anterior ({pct:+.0f} %) · mes en curs", 13, color, True))
+        if selected:
+            comparison.append(K.text(f"Despesa mitjana per moviment: {_eur(total / len(selected))}", 13, K.GRAY))
         summary = K.card(
-            K.text("En el període triat has gastat", 15, K.GRAY, True),
+            K.text(headline, 15, K.GRAY, True),
             ft.Row([ft.Text(_eur(total), size=44, weight=ft.FontWeight.BOLD, color=K.ORANGE_DARK),
-                    ft.Column([ft.Text(f"{len(selected)} despesa{'es' if len(selected) != 1 else ''}", size=14, color=K.GRAY),
+                    ft.Column([ft.Text(f"{len(selected)} {'despesa' if len(selected) == 1 else 'despeses'}", size=14, color=K.GRAY),
                                ft.Text(f"Amb factura: {_eur(with_invoice)} · Sense justificant: {_eur(total - with_invoice)}",
                                        size=13, color=K.GRAY)], spacing=2, expand=True)],
                    spacing=16, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ft.Row([_mini("Aquest mes", month_total), _mini("Últims 30 dies", last30_total), _mini("Total registrat", total_all)], spacing=10),
+            *comparison,
+            ft.Row([_mini("Aquest mes (fins avui)", month_total), _mini("Mes anterior", previous_total),
+                    _mini("Mitjana mensual", average_month), _mini("Total registrat", total_all)], wrap=True, spacing=10, run_spacing=10),
             K.text(f"Referència: les persones amb EM a Espanya paguen de la seva butxaca entre {_eur(SEN_EUR_MONTH[0])} i "
                    f"{_eur(SEN_EUR_MONTH[1])} al mes (Societat Espanyola de Neurologia).", 13, K.GRAY),
+            K.section("Evolució mensual"), self._monthly_bars(monthly, current_key),
             K.section("Repartiment per categoria"), *self._breakdown(by_category, total), bg=K.ORANGE_LIGHT)
 
         filters = K.card(
@@ -230,7 +267,7 @@ class ExpensesPatient:
         by_month: dict[str, list[dict]] = {}
         for g in visible:
             by_month.setdefault(_month(str(g.get("fecha") or "")), []).append(g)
-        intro = f"{len(selected)} despesa{'es' if len(selected) != 1 else ''} en el període"
+        intro = f"{len(selected)} {'despesa' if len(selected) == 1 else 'despeses'} en el període"
         if len(selected) > MAX_ROWS:
             intro += f" · mostrant les últimes {MAX_ROWS}"
         history = K.card(K.text("Historial", 16, K.GRAY, True), K.text(intro + ".", 14, K.GRAY),

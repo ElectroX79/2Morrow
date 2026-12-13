@@ -153,7 +153,7 @@ class PredictDemoDoctor:
             badge_bg, badge_fg = colors.get(level, ("#E2E8F0", "#475569"))
             self.risk_badge.bgcolor = badge_bg
             self.risk_badge.content = ft.Text(
-                f"RISC {RISK_LABELS.get(level, level)} ({result['probabilidad_riesgo']:.0%})",
+                f"RISC ESTIMAT {RISK_LABELS.get(level, level)} · {result['probabilidad_riesgo']:.0%}",
                 size=12,
                 weight=ft.FontWeight.BOLD,
                 color=badge_fg,
@@ -202,6 +202,8 @@ class PredictDemoDoctor:
                         ],
                     ),
                     ft.Divider(height=1, color="#E2E8F0"),
+                    ft.Text("Aquesta és una estimació del model; no és un diagnòstic. El professional té l'última paraula.",
+                            size=12, color="#64748B"),
                     ft.Text("1. Variables fisiològiques i ambientals", weight=ft.FontWeight.BOLD, color="#1E293B"),
                     ft.Row(
                         wrap=True,

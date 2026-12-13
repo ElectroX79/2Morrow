@@ -78,6 +78,83 @@ def scatter(charts: dict, mode: str = "temp") -> bytes | None:
     return _png(fig)
 
 
+def _two_panel(charts: dict, key: str, bottom_title: str, color: str,
+               ylim: tuple[float, float] | None = None, hlines: tuple[float, ...] = (), bars: bool = False) -> bytes | None:
+    series = charts.get("series") or []
+    if len(series) < 5:
+        return None
+    x = np.array([np.datetime64(s["fecha"]) for s in series])
+    fatigue = np.array([np.nan if s.get("cansancio") is None else s["cansancio"] for s in series], dtype=float)
+    values = np.array([np.nan if s.get(key) is None else s[key] for s in series], dtype=float)
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(10, 4.6), sharex=True)
+    for ax in (a1, a2):
+        _style(ax)
+    a1.plot(x, fatigue, color=ORANGE, lw=2)
+    a1.axhline(7, color=GRAY, lw=1.5, ls=(0, (6, 4)))
+    a1.set_ylim(0, 10)
+    a1.set_title("Cansament (0-10)", loc="left", fontsize=11, color="#1D2B36")
+    if bars:
+        a2.bar(x, values, width=0.8, color=color, edgecolor="white", linewidth=1)
+    else:
+        a2.plot(x, values, color=color, lw=2)
+    for h in hlines:
+        a2.axhline(h, color=GRAY, lw=1.2, ls=(0, (5, 4)))
+    if ylim:
+        a2.set_ylim(*ylim)
+    a2.set_title(bottom_title, loc="left", fontsize=11, color="#1D2B36")
+    a2.xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
+    fig.tight_layout()
+    return _png(fig)
+
+
+def sleep_and_fatigue(charts: dict) -> bytes | None:
+    return _two_panel(charts, "horas_sueno", "Hores de son (h) · línia 6 h i 7 h", BLUE, (0, 10), (6, 7))
+
+
+def stress_and_fatigue(charts: dict) -> bytes | None:
+    return _two_panel(charts, "nivel_estres", "Estrès (0-3)", "#8E44AD", (0, 3), (2,))
+
+
+def steps_and_fatigue(charts: dict) -> bytes | None:
+    return _two_panel(charts, "variacion_pasos_pct", "Variació de passos respecte a l'habitual (%)", "#16A085", None, (0,))
+
+
+def symptom_burden(charts: dict) -> bytes | None:
+    return _two_panel(charts, "n_sintomas", "Nombre de símptomes registrats", "#C0392B", (0, 8), (), bars=True)
+
+
+def weekly_bad_days(charts: dict) -> bytes | None:
+    series = charts.get("series") or []
+    if len(series) < 7:
+        return None
+    weeks: dict[str, list[int]] = {}
+    for row in series:
+        try:
+            day = np.datetime64(row["fecha"]).astype("datetime64[D]").astype(object)
+            iso = day.isocalendar()
+            key = f"{iso.year}-W{iso.week:02d}"
+        except (TypeError, ValueError):
+            continue
+        bucket = weeks.setdefault(key, [0, 0])
+        bucket[1] += 1
+        if row.get("cansancio") is not None and row["cansancio"] >= 7:
+            bucket[0] += 1
+    labels = list(weeks)[-12:]
+    if not labels:
+        return None
+    bad = [weeks[k][0] for k in labels]
+    total = [weeks[k][1] for k in labels]
+    fig, ax = plt.subplots(figsize=(10, 3.4))
+    _style(ax)
+    ax.bar(labels, bad, color=ORANGE, label="Dies dolents (cansament ≥ 7)")
+    ax.plot(labels, total, color=GRAY, marker="o", lw=1.5, label="Dies registrats")
+    ax.set_ylim(0, 7.5)
+    ax.set_ylabel("Dies", color=GRAY, fontsize=9)
+    ax.legend(fontsize=8, frameon=False, loc="upper left")
+    fig.tight_layout()
+    return _png(fig)
+
+
 def monthly_expense(charts: dict) -> bytes | None:
     rows = charts.get("gasto_mensual") or []
     if not rows:
